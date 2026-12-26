@@ -6,9 +6,9 @@ import { badgeHTML, NEAR_BAND } from "./card.js";
 // Every threshold this page states is read from the overview's method block
 // (the radar's own constants) or card.js NEAR_BAND, never typed into the copy:
 // a typed number would keep describing the old rule after the code changed.
-// The page names no internal rank and makes no claim about how fresh the data
-// is — how grades map across shops and what freshness to promise are not
-// settled, and stating either here would read as a commitment.
+// The page names no internal rank: how grades map across shops is not settled,
+// and stating it here would read as a commitment. When each shop was last read
+// is on 資料管線, from the crawl log.
 export function renderMethodology(el, ov) {
   const m = ov.method;
   const band = pct(NEAR_BAND);
@@ -56,6 +56,7 @@ export function renderMethodology(el, ov) {
 
   <section class="k-dsec" id="source" aria-labelledby="source-h"><h2 id="source-h">店家資料</h2>
     <p>${source}</p>
+    <p>每次讀取店家的時間與結果，列在<a href="/pipeline" class="k-link">資料管線</a>。</p>
     <p>售價以日圓刊登，Kura 用頁尾標示的匯率換算成新台幣，未含國際運費與進口稅費。Kura 不販售商品：每件商品都連到店家自己的商品頁，購買、付款與寄送都在店家完成。</p>
     ${ladders}
   </section>
@@ -93,19 +94,4 @@ export function renderMethodology(el, ov) {
     <p>除此之外，頁面上的數字都來自店家資料，或由它算出。顧問回答裡的價格、行情與件數，和頁面用的是同一套計算；顧問標示「示範模式」時，回答是依規則搜尋的結果，沒有經過 AI 分析。</p>
   </section>
 </div>`;
-}
-
-// 關於 Kura, 常見問題, 聯絡我們, 隱私權政策, 服務條款: their content — what Kura
-// is, contact details, legal terms — is the owner's to write, and invented text
-// here would read as real. Each slug still opens a page because the footer
-// promises one; the not-found view would read as a broken link. The heading is
-// the footer link's own text, so the canvas label lives once, in index.html,
-// rather than in a second copy here.
-export function renderPending(el, ov, slug) {
-  const label = document.querySelector(`.k-footer nav a[href="/${slug}"]`)?.textContent.trim() || "Kura 蔵";
-  el.innerHTML = `<section class="k-empty k-pending">
-    <h1>${esc(label)}</h1>
-    <p>這一頁的內容還在準備中。想知道 Kura 的數字怎麼來，可以先看<a href="/methodology" class="k-link">行情怎麼算</a>。</p>
-  </section>`;
-  return `${label} · Kura 蔵`;
 }

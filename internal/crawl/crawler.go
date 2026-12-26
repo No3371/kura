@@ -38,6 +38,9 @@ type Crawler struct {
 	// can't tell "sold" from "not reached"; sold ids on the pages it read and
 	// re-checks (RecheckAfter) still mark listings gone.
 	MaxPages int
+	// RefreshPages caps pages per target in RefreshAll (MaxPages, when lower,
+	// wins).
+	RefreshPages int
 	// DetailBudget caps product-page fetches per source per run; list pages
 	// already carry everything the radar needs, details only enrich (colour,
 	// size, accessories).
@@ -98,19 +101,62 @@ func (c *Crawler) RunAll(ctx context.Context) error {
 	return nil
 }
 
+// RefreshAll re-reads the first RefreshPages list pages of every target of
+// every source, for new listings and price changes between full crawls. A
+// failed target is logged and the rest still run.
+//
+// Rejected: letting a refresh count unseen listings as missed when the source
+// reports its last page reached — at an hourly refresh, two pagination
+// artefacts in a row would mark a bag sold within two hours, and a small
+// brand's first refresh would pass for its complete baseline sweep.
+// Rejected: fetching product pages here — DetailBudget is per run, so 24
+// refreshes a day would allow 24 times the product pages a daily crawl does.
+// New listings wait for the next full crawl's budget.
+func (c *Crawler) RefreshAll(ctx context.Context) error {
+	pages := c.RefreshPages
+	if c.MaxPages > 0 && c.MaxPages < pages {
+		pages = c.MaxPages
+	}
+	if pages <= 0 {
+		return nil // 0 means every page to a Source, which a refresh never reads
+	}
+	for _, src := range c.Sources {
+		for _, t := range src.Targets() {
+			if _, err := c.sweep(ctx, src, t, store.ModeRefresh, pages); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				c.Log.Error("refresh failed", "source", src.Name(), "target", t, "err", err)
+			}
+		}
+	}
+	return nil
+}
+
 // SweepTarget sweeps one target of src and records the run.
 func (c *Crawler) SweepTarget(ctx context.Context, src Source, target string) (store.Run, error) {
+	return c.sweep(ctx, src, target, store.ModeFull, c.MaxPages)
+}
+
+// sweep reads up to maxPages list pages of target (0 = all) and records the
+// run. In store.ModeRefresh the run is never complete, whatever the source
+// reports, and never counts a listing it did not see as missed.
+func (c *Crawler) sweep(ctx context.Context, src Source, target, mode string, maxPages int) (store.Run, error) {
 	start := c.now()
-	run := store.Run{Source: src.Name(), Target: target, StartedAt: start}
-	id, err := c.Store.StartRun(ctx, run.Source, target, start)
+	run := store.Run{Source: src.Name(), Target: target, StartedAt: start, Mode: mode}
+	startRun := c.Store.StartRun
+	if mode == store.ModeRefresh {
+		startRun = c.Store.StartRefresh
+	}
+	id, err := startRun(ctx, run.Source, target, start)
 	if err != nil {
 		return run, err
 	}
 	run.ID = id
-	c.Log.Info("sweep start", "source", run.Source, "target", target)
+	c.Log.Info("sweep start", "source", run.Source, "target", target, "mode", mode)
 
 	seen := map[string]bool{} // newest-first paging can repeat items across pages
-	complete, sweepErr := src.Sweep(ctx, target, c.MaxPages, func(page int, items []listing.Listing, sold []string) error {
+	complete, sweepErr := src.Sweep(ctx, target, maxPages, func(page int, items []listing.Listing, sold []string) error {
 		run.Pages = page
 		for _, l := range items {
 			if seen[l.ID()] {
@@ -144,7 +190,7 @@ func (c *Crawler) SweepTarget(ctx context.Context, src Source, target string) (s
 		c.Log.Debug("page", "target", target, "page", page, "bags", len(items))
 		return nil
 	})
-	run.Complete = complete && sweepErr == nil
+	run.Complete = complete && sweepErr == nil && mode == store.ModeFull
 	if run.Complete {
 		n, err := c.Store.SweepMissing(ctx, run.Source, target, start, c.now())
 		if err != nil {
@@ -160,7 +206,7 @@ func (c *Crawler) SweepTarget(ctx context.Context, src Source, target string) (s
 	if err := c.Store.FinishRun(context.WithoutCancel(ctx), run); err != nil {
 		return run, err
 	}
-	c.Log.Info("sweep done", "source", run.Source, "target", target, "pages", run.Pages, "seen", run.Seen, "new", run.New,
+	c.Log.Info("sweep done", "source", run.Source, "target", target, "mode", mode, "pages", run.Pages, "seen", run.Seen, "new", run.New,
 		"price_changes", run.PriceChanges, "gone", run.Gone, "complete", run.Complete,
 		"took", run.FinishedAt.Sub(start).Round(time.Second))
 	if sweepErr != nil {

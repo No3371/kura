@@ -1,9 +1,11 @@
-import { api, ymd } from "./util.js";
+import { api, ymd, ymdhm } from "./util.js";
 import { renderHome } from "./home.js";
 import { renderDetail } from "./detail.js";
 import { renderModel } from "./model.js";
 import { renderBrowse } from "./browse.js";
-import { renderMethodology, renderPending } from "./pages.js";
+import { renderMethodology } from "./pages.js";
+import { renderAbout, renderContact, renderFAQ, renderPrivacy, renderTerms } from "./info.js";
+import { renderPipeline } from "./pipeline.js";
 import { go, keepViewState, markRendered, moved, rememberScroll, setRenderer, viewShown } from "./nav.js";
 import { initAdvisor } from "./advisor.js";
 import { initNotify } from "./notify.js";
@@ -21,14 +23,19 @@ const routes = [
   [/^\/listing\/([^/]+)$/, renderDetail, "商品頁 · Kura 蔵"],
   [/^\/model\/([^/]+)\/([^/]+)$/, renderModel, "型號頁 · Kura 蔵"],
   [/^\/methodology$/, renderMethodology, "行情怎麼算 · Kura 蔵"],
-  [/^\/(about|faq|contact|privacy|terms)$/, renderPending, "Kura 蔵"],
+  [/^\/pipeline$/, renderPipeline, "資料管線 · Kura 蔵"],
+  [/^\/about$/, renderAbout, "關於 Kura · Kura 蔵"],
+  [/^\/faq$/, renderFAQ, "常見問題 · Kura 蔵"],
+  [/^\/contact$/, renderContact, "聯絡我們 · Kura 蔵"],
+  [/^\/privacy$/, renderPrivacy, "隱私權政策 · Kura 蔵"],
+  [/^\/terms$/, renderTerms, "服務條款 · Kura 蔵"],
 ];
 
 const NOT_FOUND_TITLE = "找不到這個頁面 · Kura 蔵";
 
 const main = document.getElementById("main");
 
-// The first load shares one request among the FX line, the advisor and the
+// The first load shares one request among the footer's data line, the advisor and the
 // first view; each later navigation asks again (fresh), since a crawl running
 // while the page is open changes the counts.
 let overviewP;
@@ -78,6 +85,15 @@ function markFooter() {
   }
 }
 
+// The footer's data line, repainted per navigation as a crawl may have run
+// since. The read time is absolute: 「5 分鐘前」 would go stale on an open page.
+function paintStatus(ov) {
+  const fx = ov.fx;
+  const asOf = fx.Provider === "fallback" ? "預設匯率" : ymd(fx.AsOf);
+  document.getElementById("fx").textContent = ` · 匯率 1 JPY = ${fx.Rate.toFixed(4)} TWD（${asOf}）${
+    ov.updated_at ? ` · 資料更新於 ${ymdhm(ov.updated_at)}` : ""}`;
+}
+
 let seq = 0;
 
 async function render() {
@@ -89,6 +105,7 @@ async function render() {
   let title = route ? route[2] : NOT_FOUND_TITLE;
   try {
     const ov = await overview(mine > 1);
+    paintStatus(ov);
     if (route) title = (await route[1](out, ov, ...m.slice(1))) || title;
     else renderNotFound(out);
   } catch (err) {
@@ -143,12 +160,6 @@ addEventListener("popstate", () => {
     render();
   } else keepViewState();
 });
-
-overview().then((ov) => {
-  const fx = ov.fx;
-  const asOf = fx.Provider === "fallback" ? "預設匯率" : ymd(fx.AsOf);
-  document.getElementById("fx").textContent = ` · 匯率 1 JPY = ${fx.Rate.toFixed(4)} TWD（${asOf}）`;
-}).catch(() => {});
 
 initAdvisor(overview());
 initNotify();

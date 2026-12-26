@@ -27,12 +27,14 @@ type fakeSource struct {
 	goneURL map[string]bool     // product pages that say sold
 	images  map[string][]string // product page URL -> its photos
 	details []string
+	asked   []int // maxPages of each Sweep
 }
 
 func (f *fakeSource) Name() string      { return f.name }
 func (f *fakeSource) Targets() []string { return f.targets }
 
 func (f *fakeSource) Sweep(ctx context.Context, target string, maxPages int, visit func(page int, items []listing.Listing, sold []string) error) (bool, error) {
+	f.asked = append(f.asked, maxPages)
 	for i, items := range f.pages[target] {
 		var sold []string
 		if i == 0 {
@@ -347,5 +349,88 @@ func TestRecheckCadenceAndPriority(t *testing.T) {
 	c.RecheckAfter = 0
 	if got := crawl(60*time.Hour, nil); len(got) != 0 {
 		t.Errorf("RecheckAfter 0: details = %v, want none", got)
+	}
+}
+
+// TestRefreshNeverCountsMissing: the source reports its last page reached, and
+// a refresh still neither counts a miss nor sets a baseline.
+func TestRefreshNeverCountsMissing(t *testing.T) {
+	ctx := context.Background()
+	fa := &fakeSource{name: "fa", targets: []string{"HERMES"},
+		pages: map[string][][]listing.Listing{"HERMES": bags("fa", "HERMES", 3)}}
+	c, st := newCrawler(t, 10, fa)
+	c.RefreshPages = 2
+	c.RecheckAfter = time.Hour
+	t0 := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	now := t0
+	c.Now = func() time.Time { return now }
+
+	if err := c.RefreshAll(ctx); err != nil { // first ever read
+		t.Fatal(err)
+	}
+	if on, err := st.Onboarded(ctx); err != nil || len(on) != 0 {
+		t.Errorf("onboarded = %v, %v after a refresh, want none", on, err)
+	}
+	if r := latestRun(t, st); r.Mode != store.ModeRefresh || r.Complete || r.New != 3 {
+		t.Errorf("run = %+v, want an incomplete refresh with 3 new", r)
+	}
+
+	// HERMES-2 drops out of view, HERMES-1 shows sold, HERMES-0 is repriced.
+	pages := bags("fa", "HERMES", 1)
+	pages[0][0].PriceJPY = 90000
+	fa.pages["HERMES"] = pages
+	fa.sold = map[string][]string{"HERMES": {"HERMES-1"}}
+	for i := range 2 {
+		now = t0.Add(time.Duration(i+1) * 24 * time.Hour)
+		if err := c.RefreshAll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if r := latestRun(t, st); i == 0 && (r.PriceChanges != 1 || r.Gone != 1) {
+			t.Errorf("run = %+v, want one price change and one sold", r)
+		}
+	}
+	if r := row(t, st, "fa:HERMES-1"); r.Status != "gone" {
+		t.Errorf("HERMES-1 = %s with a sold row, want gone", r.Status)
+	}
+	if r := row(t, st, "fa:HERMES-0"); r.PriceJPY != 90000 || len(r.PriceHistory) != 2 {
+		t.Errorf("HERMES-0 = %+v, want the new price recorded", r)
+	}
+	if len(fa.details) != 0 {
+		t.Errorf("refreshes fetched product pages: %v", fa.details)
+	}
+
+	// One full sweep that misses HERMES-2 is its first miss, not its third.
+	now = t0.Add(72 * time.Hour)
+	if _, err := c.SweepTarget(ctx, fa, "HERMES"); err != nil {
+		t.Fatal(err)
+	}
+	if r := row(t, st, "fa:HERMES-2"); r.Status != "active" {
+		t.Errorf("HERMES-2 = %s after two refreshes and one full sweep, want active", r.Status)
+	}
+}
+
+func TestRefreshPagesAndFailures(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct{ max, refresh, want int }{{0, 2, 2}, {1, 2, 1}, {5, 2, 2}} {
+		fa := &fakeSource{name: "fa", targets: []string{"HERMES", "CHANEL"},
+			pages: map[string][][]listing.Listing{"HERMES": bags("fa", "HERMES", 1), "CHANEL": bags("fa", "CHANEL", 1)},
+			fail:  map[string]bool{"HERMES": true}}
+		cr, st := newCrawler(t, 0, fa)
+		cr.MaxPages, cr.RefreshPages = c.max, c.refresh
+		if err := cr.RefreshAll(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if want := []int{c.want, c.want}; !slices.Equal(fa.asked, want) {
+			t.Errorf("max %d refresh %d: pages asked = %v, want %v", c.max, c.refresh, fa.asked, want)
+		}
+		if r := latestRun(t, st); r.Target != "CHANEL" || r.Error != "" {
+			t.Errorf("run after a failed target = %+v, want CHANEL read", r)
+		}
+	}
+
+	fa := &fakeSource{name: "fa", targets: []string{"HERMES"}}
+	cr, _ := newCrawler(t, 0, fa)
+	if err := cr.RefreshAll(ctx); err != nil || len(fa.asked) != 0 {
+		t.Errorf("RefreshPages 0: err %v, swept %v; want nothing read", err, fa.asked)
 	}
 }

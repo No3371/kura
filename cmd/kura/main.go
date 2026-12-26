@@ -45,6 +45,8 @@ type config struct {
 	fxFallback                 float64
 	crawlOnStart, verbose      bool
 	noCrawlAPI                 bool
+	refreshEvery               time.Duration
+	refreshPages               int
 	judge, judgeModel          string
 	judgeBudget                time.Duration
 	chatRate, chatBurst        int
@@ -75,6 +77,8 @@ func main() {
 	if cmd == "serve" {
 		fs.StringVar(&c.addr, "addr", "127.0.0.1:8080", "listen address")
 		fs.DurationVar(&c.every, "crawl-every", 0, "crawl on this interval while serving (e.g. 6h; 0 = never)")
+		fs.DurationVar(&c.refreshEvery, "refresh-every", 0, "between full crawls, re-read each brand's first list pages on this interval for new bags and price changes; never counts unseen items toward sold (e.g. 1h; 0 = never; needs -crawl-every)")
+		fs.IntVar(&c.refreshPages, "refresh-pages", 2, "list pages per brand in a -refresh-every refresh")
 		fs.BoolVar(&c.crawlOnStart, "crawl-on-start", false, "crawl once at startup")
 		fs.BoolVar(&c.noCrawlAPI, "no-crawl-api", false, "refuse POST /api/crawl (scheduled crawls still run), for a public deploy")
 		fs.StringVar(&c.model, "model", envOr("KURA_MODEL", "claude-opus-5-5"), "Claude model for the advisor")
@@ -178,7 +182,7 @@ func setup(ctx context.Context, c config, log *slog.Logger) (*deps, error) {
 		return nil, err
 	}
 	cr := &crawl.Crawler{Store: st, Sources: sources, Log: log, MaxPages: c.maxPages, DetailBudget: c.details,
-		RecheckAfter: c.recheckAfter}
+		RecheckAfter: c.recheckAfter, RefreshPages: c.refreshPages}
 	return &deps{store: st, fx: conv, crawler: cr}, nil
 }
 
@@ -221,7 +225,27 @@ func runCrawl(ctx context.Context, c config, log *slog.Logger) error {
 	return d.crawlOnce(log)(ctx)
 }
 
+// checkSchedule refuses crawl flags that would quietly not do what they say.
+func checkSchedule(c config) error {
+	switch {
+	case c.refreshEvery <= 0:
+		return nil
+	case c.every <= 0:
+		// A refresh can't tell sold from unread, so refreshes alone would
+		// leave most sold bags on sale for good.
+		return errors.New("-refresh-every needs -crawl-every: only full crawls notice a bag missing from the shop")
+	case c.refreshEvery >= c.every:
+		return fmt.Errorf("-refresh-every %v must be shorter than -crawl-every %v", c.refreshEvery, c.every)
+	case c.refreshPages < 1:
+		return fmt.Errorf("-refresh-pages must be at least 1, got %d", c.refreshPages)
+	}
+	return nil
+}
+
 func runServe(ctx context.Context, c config, log *slog.Logger) error {
+	if err := checkSchedule(c); err != nil {
+		return err
+	}
 	d, err := setup(ctx, c, log)
 	if err != nil {
 		return err
@@ -257,26 +281,15 @@ func runServe(ctx context.Context, c config, log *slog.Logger) error {
 		bans = web.NewBanlist(c.banAfter, c.banFor)
 	}
 
+	cadence := web.Cadence{Full: c.every, Refresh: c.refreshEvery, RefreshPages: c.refreshPages}
+	if c.maxPages > 0 {
+		cadence.RefreshPages = min(c.refreshPages, c.maxPages) // as RefreshAll caps it
+	}
 	srv := &web.Server{Store: d.store, Radar: eng, FX: d.fx, Advisor: adv, Log: log,
-		Crawl: d.crawlOnce(log), NoCrawlAPI: c.noCrawlAPI, BaseCtx: ctx,
-		ChatLimit: limiter, Budget: budget, Bans: bans, TrustProxy: c.trustProxy}
-	if c.crawlOnStart {
-		go srv.RunCrawl(ctx)
-	}
-	if c.every > 0 {
-		go func() {
-			t := time.NewTicker(c.every)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-					srv.RunCrawl(ctx)
-				}
-			}
-		}()
-	}
+		Crawl: d.crawlOnce(log), Refresh: d.crawler.RefreshAll, NoCrawlAPI: c.noCrawlAPI, BaseCtx: ctx,
+		Cadence: cadence, ChatLimit: limiter, Budget: budget, Bans: bans, TrustProxy: c.trustProxy}
+	go crawl.Schedule{Every: c.every, RefreshEvery: c.refreshEvery, OnStart: c.crawlOnStart,
+		Crawl: srv.RunCrawl, Refresh: srv.RunRefresh}.Run(ctx)
 
 	hs := &http.Server{Addr: c.addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

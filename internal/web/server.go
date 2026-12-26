@@ -43,8 +43,11 @@ type Server struct {
 	// for POST /api/crawl to start in the background.
 	Crawl      func(context.Context) error
 	NoCrawlAPI bool
-	crawling   atomic.Bool
-	BaseCtx    context.Context
+	// Refresh re-reads each brand's first list pages, for the scheduler only.
+	Refresh  func(context.Context) error
+	Cadence  Cadence
+	crawling atomic.Bool // held by a crawl or a refresh; the two never overlap
+	BaseCtx  context.Context
 	// ChatLimit rate-limits POST /api/chat per client IP; nil = no limit.
 	ChatLimit *ChatLimiter
 	// Budget caps chat turns per day across all clients; nil = no cap.
@@ -71,6 +74,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/member", s.api(s.member))
 	mux.HandleFunc("GET /api/wanted", s.api(s.wanted))
 	mux.HandleFunc("GET /api/daily", s.api(s.daily))
+	mux.HandleFunc("GET /api/pipeline", s.api(s.pipeline))
 	mux.HandleFunc("POST /api/crawl", s.api(s.crawl))
 	mux.HandleFunc("POST /api/chat", s.chat)
 	return secureHeaders(contentSecurityPolicy(sub), mux)
@@ -376,7 +380,16 @@ func canonicalBrand(s string) string {
 func (s *Server) overview(r *http.Request) (any, int, error) {
 	runs, err := s.Store.RecentRuns(r.Context(), 12)
 	if err != nil {
-		return nil, 0, err
+		return s.logUnavailable("overview", err)
+	}
+	for i := range runs {
+		if runs[i].Error != "" {
+			runs[i].Error = "讀取失敗" // the stored text is for the server log (see pipeline)
+		}
+	}
+	lastRead, err := s.Store.LastRead(r.Context())
+	if err != nil {
+		return s.logUnavailable("overview", err)
 	}
 	var brands []map[string]string
 	for _, b := range listing.Brands {
@@ -389,7 +402,8 @@ func (s *Server) overview(r *http.Request) (any, int, error) {
 	return map[string]any{
 		"overview": s.Radar.Overview(), "fx": s.FX.Current(), "advisor": advisor.BaseMode(s.Advisor),
 		"runs": runs, "crawling": s.crawling.Load(), "can_crawl": s.Crawl != nil && !s.NoCrawlAPI,
-		"brands": brands, "categories": cats,
+		"updated_at": timeOrNil(lastRead), // the footer's 資料更新於
+		"brands":     brands, "categories": cats,
 		// The radar's own thresholds, for the pages that explain them (行情怎麼算,
 		// the detail page's 行情估價 prose): stated from here, never typed into copy.
 		"method": map[string]any{
@@ -483,14 +497,20 @@ func (s *Server) crawl(r *http.Request) (any, int, error) {
 	return map[string]bool{"started": true}, http.StatusAccepted, nil
 }
 
-// RunCrawl runs a crawl unless one is in progress (used by the scheduler).
-func (s *Server) RunCrawl(ctx context.Context) {
-	if s.Crawl == nil || !s.crawling.CompareAndSwap(false, true) {
+// RunCrawl runs a crawl unless a crawl or refresh is in progress (used by the
+// scheduler).
+func (s *Server) RunCrawl(ctx context.Context) { s.runExclusive(ctx, "crawl", s.Crawl) }
+
+// RunRefresh is RunCrawl for a first-pages refresh.
+func (s *Server) RunRefresh(ctx context.Context) { s.runExclusive(ctx, "refresh", s.Refresh) }
+
+func (s *Server) runExclusive(ctx context.Context, name string, f func(context.Context) error) {
+	if f == nil || !s.crawling.CompareAndSwap(false, true) {
 		return
 	}
 	defer s.crawling.Store(false)
-	if err := s.Crawl(ctx); err != nil {
-		s.Log.Error("crawl", "err", err)
+	if err := f(ctx); err != nil {
+		s.Log.Error(name, "err", err)
 	}
 }
 

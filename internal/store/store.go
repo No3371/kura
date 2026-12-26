@@ -44,17 +44,27 @@ func (s *Store) migrate() error {
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
-	// Databases created before per-source grades lack the column.
-	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('listings') WHERE name='grade'`).Scan(&n); err != nil {
+	// Databases created before per-source grades, or before refreshes, lack
+	// these columns.
+	if err := s.addColumn("listings", "grade", `grade TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
-	if n == 0 {
-		if _, err := s.db.Exec(`ALTER TABLE listings ADD COLUMN grade TEXT NOT NULL DEFAULT ''`); err != nil {
-			return err
-		}
+	return s.addColumn("crawl_runs", "mode", `mode TEXT NOT NULL DEFAULT 'full'`)
+}
+
+// addColumn adds column to table unless it is there; ddl is its definition.
+// The names are constants from migrate, never input: they can't be bound as
+// parameters.
+func (s *Store) addColumn(table, column, ddl string) error {
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, table, column).Scan(&n); err != nil {
+		return err
 	}
-	return nil
+	if n > 0 {
+		return nil
+	}
+	_, err := s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + ddl)
+	return err
 }
 
 // BackfillGrades fills missing grade codes from the internal rank, for
@@ -284,6 +294,10 @@ func (s *Store) SaveDetail(ctx context.Context, id string, d listing.Detail, now
 // one first fetch per crawl. Adapters keep list tiles the shop marks sold out
 // of their listings (passing their ids as sold), which removes the known
 // trigger; a list page that shows a sold item with no sold marker still flaps.
+// First-pages refreshes widen that flap: the next refresh reactivates the item,
+// and since a refresh reads no product page it stays active until the next full
+// crawl. Rejected: refreshes that never reactivate — an item the shop really
+// relists would then read as sold for up to a day.
 func (s *Store) MarkGone(ctx context.Context, id string, now time.Time) (ok bool, err error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE listings SET status='gone', gone_at=? WHERE id=? AND status='active'`,
 		now.Unix(), id)
@@ -438,6 +452,12 @@ func (s *Store) SetDailyPick(ctx context.Context, day, id string, at time.Time) 
 	return got, err
 }
 
+// Run modes: how much of a target a run set out to read.
+const (
+	ModeFull    = "full"
+	ModeRefresh = "refresh" // first list pages only, between full crawls
+)
+
 // Run is one sweep of one crawl target.
 type Run struct {
 	ID                                   int64
@@ -446,11 +466,24 @@ type Run struct {
 	Pages, Seen, New, PriceChanges, Gone int
 	Complete                             bool
 	Error                                string
+	Mode                                 string // ModeFull or ModeRefresh
 }
 
+// StartRun records the start of a full sweep of target.
 func (s *Store) StartRun(ctx context.Context, source, target string, at time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `INSERT INTO crawl_runs (source, target, started_at) VALUES (?,?,?)`,
-		source, target, at.Unix())
+	return s.startRun(ctx, source, target, ModeFull, at)
+}
+
+// StartRefresh records the start of a first-pages refresh of target. The mode
+// is written at the start, not the finish, so a refresh cut off by a shutdown
+// is still known as one.
+func (s *Store) StartRefresh(ctx context.Context, source, target string, at time.Time) (int64, error) {
+	return s.startRun(ctx, source, target, ModeRefresh, at)
+}
+
+func (s *Store) startRun(ctx context.Context, source, target, mode string, at time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO crawl_runs (source, target, started_at, mode) VALUES (?,?,?,?)`,
+		source, target, at.Unix(), mode)
 	if err != nil {
 		return 0, err
 	}
@@ -465,9 +498,29 @@ func (s *Store) FinishRun(ctx context.Context, r Run) error {
 	return err
 }
 
+const runColumns = `id, source, target, started_at, COALESCE(finished_at,0), pages, seen,
+	new_items, price_changes, gone, complete, error, mode`
+
+// RecentRuns returns the latest runs of any mode, newest first.
 func (s *Store) RecentRuns(ctx context.Context, limit int) ([]Run, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, source, target, started_at, COALESCE(finished_at,0), pages, seen,
-		new_items, price_changes, gone, complete, error FROM crawl_runs ORDER BY id DESC LIMIT ?`, limit)
+	return s.runs(ctx, `ORDER BY id DESC LIMIT ?`, limit)
+}
+
+// RunsByMode returns the latest runs of one mode, newest first.
+func (s *Store) RunsByMode(ctx context.Context, mode string, limit int) ([]Run, error) {
+	return s.runs(ctx, `WHERE mode=? ORDER BY id DESC LIMIT ?`, mode, limit)
+}
+
+// LatestRuns returns the newest finished run, of either mode, of each source
+// and target.
+func (s *Store) LatestRuns(ctx context.Context) ([]Run, error) {
+	return s.runs(ctx, `WHERE id IN (SELECT MAX(id) FROM crawl_runs WHERE finished_at IS NOT NULL
+		GROUP BY source, target) ORDER BY source, target`)
+}
+
+// runs reads crawl_runs rows; clause is what follows FROM crawl_runs.
+func (s *Store) runs(ctx context.Context, clause string, args ...any) ([]Run, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runColumns+` FROM crawl_runs `+clause, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -477,7 +530,7 @@ func (s *Store) RecentRuns(ctx context.Context, limit int) ([]Run, error) {
 		var r Run
 		var st, fin int64
 		if err := rows.Scan(&r.ID, &r.Source, &r.Target, &st, &fin, &r.Pages, &r.Seen, &r.New, &r.PriceChanges,
-			&r.Gone, &r.Complete, &r.Error); err != nil {
+			&r.Gone, &r.Complete, &r.Error, &r.Mode); err != nil {
 			return nil, err
 		}
 		r.StartedAt = time.Unix(st, 0)
@@ -487,6 +540,62 @@ func (s *Store) RecentRuns(ctx context.Context, limit int) ([]Run, error) {
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ShopState is how recently one source was read, and what it has for sale.
+type ShopState struct {
+	LastRead time.Time // newest run of any mode that ended without an error; zero if none
+	LastFull time.Time // the same, full sweeps only
+	Active   int       // listings for sale
+}
+
+// ShopStates returns the state of every source with a run or a listing.
+func (s *Store) ShopStates(ctx context.Context) (map[string]ShopState, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT source, MAX(read), MAX(full), SUM(active) FROM (
+			SELECT source, CASE WHEN error='' THEN COALESCE(finished_at,0) ELSE 0 END AS read,
+			       CASE WHEN error='' AND mode=? THEN COALESCE(finished_at,0) ELSE 0 END AS full, 0 AS active
+			FROM crawl_runs
+			UNION ALL
+			SELECT source, 0, 0, status='active' FROM listings)
+		GROUP BY source`, ModeFull)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ShopState{}
+	for rows.Next() {
+		var src string
+		var read, full int64
+		var st ShopState
+		if err := rows.Scan(&src, &read, &full, &st.Active); err != nil {
+			return nil, err
+		}
+		if read > 0 {
+			st.LastRead = time.Unix(read, 0)
+		}
+		if full > 0 {
+			st.LastFull = time.Unix(full, 0)
+		}
+		out[src] = st
+	}
+	return out, rows.Err()
+}
+
+// LastRead returns when the newest run that ended without an error finished,
+// or the zero time when there is none. Runs never overlap, so id order is time
+// order. Rejected: MAX(finished_at) — every page navigation asks (through
+// /api/overview), and it would scan the whole log each time.
+func (s *Store) LastRead(ctx context.Context) (time.Time, error) {
+	var at int64
+	err := s.db.QueryRowContext(ctx, `SELECT finished_at FROM crawl_runs
+		WHERE error='' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1`).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(at, 0), nil
 }
 
 // Pair is one crawl target of one source.

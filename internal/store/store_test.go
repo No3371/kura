@@ -457,3 +457,124 @@ func TestOnboarded(t *testing.T) {
 		t.Errorf("onboarded = %v, want src/HERMES day 2 and other/HERMES day 4", m)
 	}
 }
+
+func TestMigrateAddsRunMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	// A database from before refreshes: no mode column.
+	old, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`CREATE TABLE crawl_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
+		target TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER, pages INTEGER NOT NULL DEFAULT 0,
+		seen INTEGER NOT NULL DEFAULT 0, new_items INTEGER NOT NULL DEFAULT 0, price_changes INTEGER NOT NULL DEFAULT 0,
+		gone INTEGER NOT NULL DEFAULT 0, complete INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '');
+		INSERT INTO crawl_runs (source, target, started_at, finished_at, complete) VALUES ('src','HERMES',1,2,1);`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	for range 2 { // the second open finds the column in place
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runs, err := s.RecentRuns(context.Background(), 5)
+		s.Close()
+		if err != nil || len(runs) != 1 || runs[0].Mode != ModeFull || !runs[0].Complete {
+			t.Fatalf("runs = %+v, %v; want the old row as a full run", runs, err)
+		}
+	}
+}
+
+func TestRunModesAndFreshness(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	at := func(h int) time.Time { return time.Date(2026, 10, 1, h, 0, 0, 0, time.UTC) }
+	// add records a run that starts at hour h and ends half an hour later.
+	add := func(start func(context.Context, string, string, time.Time) (int64, error), source, target string, h int, errText string) {
+		t.Helper()
+		id, err := start(ctx, source, target, at(h))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRun(ctx, Run{ID: id, FinishedAt: at(h).Add(30 * time.Minute), Error: errText}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	states := func() map[string]ShopState {
+		t.Helper()
+		m, err := s.ShopStates(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	lastRead := func() time.Time {
+		t.Helper()
+		got, err := s.LastRead(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	if runs, err := s.LatestRuns(ctx); err != nil || len(runs) != 0 {
+		t.Fatalf("empty store: LatestRuns = %v, %v", runs, err)
+	}
+	if m := states(); len(m) != 0 {
+		t.Errorf("empty store: ShopStates = %v", m)
+	}
+	if got := lastRead(); !got.IsZero() {
+		t.Errorf("empty store: LastRead = %v", got)
+	}
+
+	add(s.StartRun, "a", "HERMES", 1, "")
+	add(s.StartRefresh, "a", "HERMES", 2, "")
+	add(s.StartRefresh, "a", "CHANEL", 3, "http status 503")
+	add(s.StartRun, "b", "HERMES", 4, "http status 503")
+	if _, err := s.StartRefresh(ctx, "a", "HERMES", at(5)); err != nil { // cut off by a shutdown
+		t.Fatal(err)
+	}
+	if _, err := s.RecordSeen(ctx, "HERMES", item("1", 100), at(1)); err != nil { // source brandoff: no runs
+		t.Fatal(err)
+	}
+
+	full, err := s.RunsByMode(ctx, ModeFull, 10)
+	if err != nil || len(full) != 2 || full[0].Source != "b" {
+		t.Errorf("full runs = %+v, %v; want b's then a's", full, err)
+	}
+	refresh, err := s.RunsByMode(ctx, ModeRefresh, 2)
+	if err != nil || len(refresh) != 2 || !refresh[0].FinishedAt.IsZero() || refresh[1].Target != "CHANEL" {
+		t.Errorf("refresh runs = %+v, %v; want the unfinished one then CHANEL", refresh, err)
+	}
+
+	latest, err := s.LatestRuns(ctx)
+	if err != nil || len(latest) != 3 {
+		t.Fatalf("LatestRuns = %+v, %v; want 3", latest, err)
+	}
+	if r := latest[1]; r.Target != "HERMES" || r.Mode != ModeRefresh || !r.StartedAt.Equal(at(2)) {
+		t.Errorf("latest a/HERMES = %+v, want the finished refresh", r)
+	}
+
+	end := func(h int) time.Time { return at(h).Add(30 * time.Minute) }
+	if got := lastRead(); !got.Equal(end(2)) {
+		t.Errorf("LastRead = %v, want %v (later runs failed or never finished)", got, end(2))
+	}
+	m := states()
+	if a := m["a"]; !a.LastRead.Equal(end(2)) || !a.LastFull.Equal(end(1)) || a.Active != 0 {
+		t.Errorf("a = %+v", a)
+	}
+	if b, ok := m["b"]; !ok || !b.LastRead.IsZero() || !b.LastFull.IsZero() {
+		t.Errorf("b = %+v, %v; want listed, never read", b, ok)
+	}
+	if len(m) != 3 {
+		t.Errorf("ShopStates = %v, want a, b and the source with only a listing", m)
+	}
+
+	if on, err := s.Onboarded(ctx); err != nil || len(on) != 0 {
+		t.Errorf("Onboarded = %v, %v; want none", on, err)
+	}
+	if scans, err := s.ScanStarts(ctx); err != nil || len(scans[Pair{"a", "HERMES"}]) != 3 {
+		t.Errorf("ScanStarts = %v, %v; want the refreshes counted", scans, err)
+	}
+}

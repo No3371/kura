@@ -215,6 +215,7 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-method p { margin: 0 0 18px; }
 .k-method__lead { color: var(--k-ink-2); padding-bottom: 32px; }
 .k-method ul { margin: 0 0 18px; padding-left: 1.2em; }
+.k-method h3 { margin: 20px 0 6px; font-size: 17px; font-weight: 600; line-height: 1.5; }
 .k-method strong { font-weight: 600; }
 .k-method .k-dsec a { color: var(--k-ink-2); } /* scoped: .k-crumb a keeps ink-3 */
 .k-method__dl { margin: 0 0 18px; max-width: 46em; }
@@ -222,7 +223,16 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-method__dl dt { min-width: 0; }
 .k-method__dl dd { margin: 0; font-size: 15px; line-height: 1.7; color: var(--k-ink-2); }
 .k-method__ja { display: block; font-family: var(--k-font-ja); font-size: 13px; color: var(--k-ink-3); }
-.k-pending a { color: var(--k-ink-2); }
+/* 資料管線 — a .k-method page; its tables also carry .k-dist__table */
+.k-pipe { max-width: 1080px; }
+.k-pipe__cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+.k-pipe .k-pipe__log table { min-width: 760px; }
+.k-pipe .k-pipe__log :is(th, td) { white-space: nowrap; }
+.k-pipe .k-pipe__log .num + :not(.num) { padding-left: 16px; } /* right-aligned digits would abut the next column */
+.k-pipe .k-pipe__shops table { min-width: 480px; }
+.k-pipe .k-pipe__log:not(.k-pipe__shops) tbody th { font-family: var(--k-font-ui); font-weight: 400; font-variant-numeric: tabular-nums; }
+.k-pipe .k-pipe__note { margin: 14px 0 18px; font-size: 14px; color: var(--k-ink-2); }
+.k-pipe summary { width: fit-content; font-size: 14px; line-height: 32px; color: var(--k-ink-2); cursor: pointer; }
 
 /* Home hero (canvas concept B): headline + one listing on its mat with the
    shop's 鑑定卡 (.k-tag, as on the detail page) hanging off it on a string. */
@@ -747,6 +757,7 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   .k-detail__info h1, .k-model__info h1 { font-size: 26px; }
   .k-method h1 { font-size: 26px; }
   .k-method__dl > div { grid-template-columns: minmax(0, 1fr); }
+  .k-pipe__cols { grid-template-columns: minmax(0, 1fr); }
   .k-detail__mat svg { width: 120px; height: 120px; }
   /* stretch: as .k-detail__top above. */
   .k-model__top { display: flex; flex-direction: column; align-items: stretch; gap: 24px; padding-bottom: 40px; }

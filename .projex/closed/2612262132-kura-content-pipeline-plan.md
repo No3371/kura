@@ -1,11 +1,15 @@
 # Kura Content Pages, 資料管線, Refresh Cadence
 
-> **Status:** Ready
+> **Status:** Complete
 > **Author:** Claude (planner)
 > **Parent:** 2610130420-kura-roadmap-nav.md
 > **Source:** Direct request (slice "content" of the whole-site completion)
 > **Related Projex:** 2610130449-kura-mock-def.md (boundaries, L1 cadence) | 2610131104-kura-methodology-footer-plan.md (built `/methodology` + pending view) | 2610131134-kura-methodology-footer-audit.md
 > **Worktree:** Yes
+> **Completed:** 2026-12-26
+> **Walkthrough:** 2612262132-kura-content-pipeline-walkthrough.md
+> **Log:** 2612262132-kura-content-pipeline-log.md
+> **Audit:** 2612262232-kura-content-pipeline-audit.md
 
 ---
 
@@ -26,13 +30,13 @@ Replace the pending view with five real pages, add `/pipeline` + `GET /api/pipel
 - Def L1: hourly new listings + price changes, daily full. Crawler has full sweeps only.
 
 ### Success Criteria
-- [ ] `/about /faq /contact /privacy /terms /pipeline` render real content; no 「還在準備中」 on any footer route; `renderPending` gone
-- [ ] `/pipeline`: two explainer columns, per-shop freshness, crawl log; linked from footer and `/methodology`
-- [ ] `/api/pipeline` and `/api/overview` never carry a stored crawl error or a DB error string (tests)
-- [ ] Footer line shows FX rate + date + last successful read; nothing about the last read when there is none
-- [ ] `-refresh-every` default 0 = off; refresh never counts a miss, never onboards, fetches no product page, never overlaps a full crawl, never makes one skip (tests)
-- [ ] 1280 + 375 px, light + dark: no page-level horizontal scroll, AA, visible focus, targets ≥ 24px
-- [ ] `railway.toml` unchanged; `go vet ./... && go test -race ./...` pass
+- [x] `/about /faq /contact /privacy /terms /pipeline` render real content; no 「還在準備中」 on any footer route; `renderPending` gone
+- [x] `/pipeline`: two explainer columns, per-shop freshness, crawl log; linked from footer and `/methodology`
+- [x] `/api/pipeline` and `/api/overview` never carry a stored crawl error or a DB error string (tests)
+- [x] Footer line shows FX rate + date + last successful read; nothing about the last read when there is none
+- [x] `-refresh-every` default 0 = off; refresh never counts a miss, never onboards, fetches no product page, never overlaps a full crawl, never makes one skip (tests)
+- [x] 1280 + 375 px, light + dark: no page-level horizontal scroll, AA, visible focus, targets ≥ 24px
+- [x] `railway.toml` unchanged; `go vet ./... && go test -race ./...` pass
 
 ### Out of Scope
 - `railway.toml` (suggested line: Notes) | `/legacy/` UI | og.png | header markup | member / advisor / market behaviour
@@ -314,15 +318,15 @@ func (s Schedule) Run(ctx context.Context) // returns when ctx is done, or at on
 ## Verification Plan
 
 ### Automated Checks
-- [ ] `gofmt -l .` empty | `go vet ./...` | `go test -race ./...`
-- [ ] `git diff --stat <base> -- railway.toml` empty
+- [x] `gofmt -l .` empty | `go vet ./...` | `go test -race ./...`
+- [x] `git diff --stat <base> -- railway.toml` empty
 
 ### Manual Verification
 Synthetic DBs in the scratchpad (never committed): `python3 …/dev/seed.py <worktree> <out.db> [--young]`, then `go run ./cmd/kura serve -db <out.db> -addr 127.0.0.1:<port> -advisor mock`. No `-crawl-*` flags against the real shops.
-- [ ] Playwright over 6 routes × {1280, 375} × {light, dark}: `documentElement.scrollWidth <= innerWidth`; no console / CSP error (blocked external fonts aside); h1, title, footer `aria-current`; screenshots read by eye
-- [ ] Tab reaches table regions and `<details>` with a visible ring; at 375 the log scrolls inside its wrapper
-- [ ] `/pipeline` shows every status the seed holds (✓ / 部分 / ⚠) + an empty DB (no table, 「還沒有讀取記錄。」); refresh rows by inserting `mode='refresh'` rows into the scratch DB
-- [ ] Footer time equals the newest error-free `finished_at` in Taiwan time; absent on an empty DB
+- [x] Playwright over 6 routes × {1280, 375} × {light, dark}: `documentElement.scrollWidth <= innerWidth`; no console / CSP error (blocked external fonts aside); h1, title, footer `aria-current`; screenshots read by eye
+- [x] Tab reaches table regions and `<details>` with a visible ring; at 375 the log scrolls inside its wrapper
+- [x] `/pipeline` shows every status the seed holds (✓ / 部分 / ⚠) + an empty DB (no table, 「還沒有讀取記錄。」); refresh rows by inserting `mode='refresh'` rows into the scratch DB
+- [x] Footer time equals the newest error-free `finished_at` in Taiwan time; absent on an empty DB
 
 ### Acceptance Criteria Validation
 | Criterion | How | Expected |

@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS crawl_runs (
     price_changes INTEGER NOT NULL DEFAULT 0,
     gone          INTEGER NOT NULL DEFAULT 0,
     complete      INTEGER NOT NULL DEFAULT 0,  -- 1 if every page was swept
-    error         TEXT NOT NULL DEFAULT ''
+    error         TEXT NOT NULL DEFAULT '',
+    mode          TEXT NOT NULL DEFAULT 'full' -- full | refresh (first pages only: never complete, never counts a miss)
 );
 
 -- 每日一品: Home's featured listing for each Taipei calendar day. The first

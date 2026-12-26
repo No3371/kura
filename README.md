@@ -162,6 +162,33 @@ a sweep never marks their items sold. Other signals do:
 An item that sells after leaving the pages read is marked gone at its next re-check, not at
 the moment of sale, and its price changes are seen only while it stays in the pages read.
 
+### Keeping it fresh
+A full crawl reads everything it can and takes a while, so it runs daily or so. Between full
+crawls, `-refresh-every` (off by default) re-reads only the first `-refresh-pages` list pages
+of each brand, for new bags and price changes:
+
+```bash
+./kura serve -crawl-every 24h -refresh-every 1h
+```
+
+At the defaults one refresh is about 29 list pages across the three shops, sent by the same
+fetchers under the same pacing and robots.txt rules. What a refresh leaves alone, and why:
+- **It never counts a bag as missing**, even when the shop has no further pages. Two hourly
+  misses would otherwise mark a bag sold within two hours. Sold markers on the pages it reads
+  do count.
+- **It is never a complete sweep**, so it can't become a brand's baseline for days to sell.
+- **It fetches no product pages.** `-details` is a per-run cap; 24 refreshes a day would
+  multiply it by 24. A new bag without a model code in its title has no fair value until the
+  next full crawl reads its page.
+
+One scheduler runs both kinds one after another, and a full crawl wins when both are due: with
+two timers, a refresh starting first would make the daily crawl skip its turn. A refresh needs
+`-crawl-every`, because only full crawls notice a bag missing from the shop.
+
+`/pipeline` (資料管線) shows the cadence, each shop's last read and the crawl log; the footer
+shows the last successful read. Stored crawl errors stay in the database and the server log:
+the API sends only a status.
+
 ### Newest listings
 最新上架 (Home's shelf, Browse's newest sort, the advisor's `newest`, the demo member's
 新上架) is one order: what Kura's latest scans found. Each listing belongs to the crawl run
@@ -171,7 +198,9 @@ list order stands: BRAND OFF and ALLU are swept newest first, so a run's earlies
 is that shop's newest; GALLERY RARE's page 1 is in the shop's own order. Listings first seen
 in the same second (about one list page) fall back to id order. 最新上架 therefore says what
 Kura found most recently, not when the shop listed it: a shop's first crawl takes in its
-whole catalogue at once.
+whole catalogue at once. A `-refresh-every` refresh is a run like any other, so its new bags
+lead. A new bag deeper than the pages it reads is found by the next full crawl, and then leads
+as the newer find.
 
 Days to sell is stricter: it counts only listings Kura saw appear — first seen after the
 first complete sweep of their shop and brand. A shop or brand added later starts with its own
@@ -338,6 +367,8 @@ export TYPESAFE_API_KEY=...              # optional; turns on the chat gate in s
 | `-openai-model` | `gpt-5.4` (`KURA_OPENAI_MODEL`) | OpenAI advisor model |
 | `-openai-effort` | unset (`KURA_OPENAI_EFFORT`) | `reasoning.effort` for reasoning models; unset = not sent |
 | `-crawl-every` | off | Background crawl interval while serving |
+| `-refresh-every` | off | Between full crawls, re-read each brand's first list pages on this interval (needs `-crawl-every`; see *Keeping it fresh*) |
+| `-refresh-pages` | `2` | List pages per brand in a refresh |
 | `-judge` | `auto` (`KURA_JUDGE`) | Chat gate: `off`, `shadow` or `enforce`; auto = shadow when `TYPESAFE_API_KEY` is set, else off |
 | `-judge-model` | `jev-1.14.0` (`KURA_JUDGE_MODEL`) | Jev model id (keep it versioned) |
 | `-judge-budget` | `800ms` | Longest wait for the gate's verdict before the turn fails open |
@@ -353,14 +384,20 @@ default delay. ALLU adds at most 10 pages per brand.
 
 | Endpoint | |
 |---|---|
-| `GET /api/overview` | Counts, FX rate, advisor mode, recent crawl runs |
+| `GET /api/overview` | Counts, FX rate, advisor mode, recent crawl runs, last read time |
 | `GET /api/listings?brand=&category=&min_rank=&max_twd=&q=&deals=1&sort=deal` | Search |
 | `GET /api/listings/{id}` | One listing with price history and model stats |
 | `GET /api/models?brand=` · `GET /api/models/{brand}/{key}` | Per-model statistics |
 | `GET /api/drops` | Recent price cuts |
 | `GET /api/member` | Demo member 林小姐: a watchlist picked from live models and listings, the price cuts and sales the crawl observed on it, and each tracked model's newest listing (see *Newest listings*) |
+| `GET /api/pipeline` | Crawl cadence, per-shop freshness, and the latest full crawls and refreshes with a status each |
 | `POST /api/chat` `{session, message}` | Advisor, streamed as Server-Sent Events; 429 over the rate limit, 400 over 1,000 characters |
 | `POST /api/crawl` | Start a crawl in the background |
+
+The UI's client routes are `/`, `/browse`, `/listing/{id}`, `/model/{brand}/{key}`,
+`/methodology`, `/pipeline`, `/about`, `/faq`, `/contact`, `/privacy` and `/terms`. `/privacy`
+describes what the code stores, logs and sends to third parties, so change it together with
+the code.
 
 ## Tests
 
@@ -373,7 +410,8 @@ go test ./...
 - **Store** covers the price-history and sold-detection lifecycle, including the
   "missed once is not sold" rule and reactivation.
 - **Crawler** covers per-source detail budgets, re-check priority and cadence, and sold rows
-  on list pages.
+  on list pages, refreshes (no misses counted, no baseline, no product pages) and the
+  scheduler, in fake time.
 - **Radar** covers same-rank and rank-adjusted valuation, dispersion downgrade, drops,
   stats and filters.
 - **Agent** runs the full tool loop against a fake streaming API.

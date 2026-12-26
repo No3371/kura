@@ -22,6 +22,10 @@ const MD = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Taipei", month: "n
 export const md = (iso) => MD.format(new Date(iso));
 
 const HM = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+// yyyy/mm/dd HH:MM in Taiwan time.
+export const ymdhm = (iso) => `${ymd(iso)} ${HM.format(new Date(iso))}`;
+
 const DAY = 24 * 60 * 60 * 1000;
 
 // When something happened, as a notification states it: N 分鐘前 within the

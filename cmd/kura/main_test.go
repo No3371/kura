@@ -82,3 +82,27 @@ func TestGateAdvisor(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckSchedule(t *testing.T) {
+	const h = time.Hour
+	for _, c := range []struct {
+		name           string
+		every, refresh time.Duration
+		pages          int
+		wantErr        string
+	}{
+		{"all off", 0, 0, 2, ""},
+		{"full only", 24 * h, 0, 0, ""},
+		{"both", 24 * h, h, 2, ""},
+		{"negative refresh is off", 0, -h, 2, ""},
+		{"refresh alone", 0, h, 2, "needs -crawl-every"},
+		{"refresh with crawls off", -h, h, 2, "needs -crawl-every"},
+		{"refresh as rare as crawls", h, h, 2, "must be shorter"},
+		{"no pages", 24 * h, h, 0, "at least 1"},
+	} {
+		err := checkSchedule(config{every: c.every, refreshEvery: c.refresh, refreshPages: c.pages})
+		if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+			t.Errorf("%s: error = %v, want %q", c.name, err, c.wantErr)
+		}
+	}
+}
