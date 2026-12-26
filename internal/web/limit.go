@@ -9,12 +9,13 @@ import (
 	"time"
 )
 
-// ChatLimiter is a token bucket per client IP for POST /api/chat. Content
-// classification cannot stop a flood of harmless-looking turns, and every
-// turn spends advisor tokens, so turns are rate-limited before anything
-// else looks at them. A ~40-line map stands in for golang.org/x/time/rate,
+// ClientLimiter is a token bucket per client IP, for the two POSTs any visitor
+// can send. Content classification cannot stop a flood of harmless-looking
+// chat turns, and every turn spends advisor tokens, so turns are rate-limited
+// before anything else looks at them; a watchlist query spends none, but
+// valuing a hundred listings as they once stood is the dearest read there is. A ~40-line map stands in for golang.org/x/time/rate,
 // which would add a dependency for one call site.
-type ChatLimiter struct {
+type ClientLimiter struct {
 	rate  float64 // tokens per second
 	burst float64
 
@@ -33,13 +34,13 @@ type bucket struct {
 // once a minute), so a scan from many addresses cannot grow the map forever.
 const sweepAt = 4096
 
-// NewChatLimiter allows perMinute turns per client, with bursts up to burst.
-func NewChatLimiter(perMinute, burst int) *ChatLimiter {
-	return &ChatLimiter{rate: float64(perMinute) / 60, burst: float64(max(burst, 1)), clients: map[string]*bucket{}}
+// NewClientLimiter allows perMinute requests per client, with bursts up to burst.
+func NewClientLimiter(perMinute, burst int) *ClientLimiter {
+	return &ClientLimiter{rate: float64(perMinute) / 60, burst: float64(max(burst, 1)), clients: map[string]*bucket{}}
 }
 
 // Allow takes one token from client's bucket, reporting whether it had one.
-func (l *ChatLimiter) Allow(client string) bool {
+func (l *ClientLimiter) Allow(client string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := clockNow(l.now)
@@ -60,9 +61,9 @@ func (l *ChatLimiter) Allow(client string) bool {
 	return true
 }
 
-// Wait is how long until client's bucket holds a turn again; 0 if it does now.
+// Wait is how long until client's bucket holds a token again; 0 if it does now.
 // It takes nothing.
-func (l *ChatLimiter) Wait(client string) time.Duration {
+func (l *ClientLimiter) Wait(client string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b, ok := l.clients[client]
@@ -86,7 +87,7 @@ func clockNow(now func() time.Time) time.Time {
 
 // sweep drops buckets that have refilled: a full bucket and a missing one
 // behave the same.
-func (l *ChatLimiter) sweep(now time.Time) {
+func (l *ClientLimiter) sweep(now time.Time) {
 	for k, b := range l.clients {
 		if b.tokens+now.Sub(b.at).Seconds()*l.rate >= l.burst {
 			delete(l.clients, k)

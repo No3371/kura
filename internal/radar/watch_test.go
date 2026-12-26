@@ -179,3 +179,23 @@ func TestAppearedWithoutOnboarding(t *testing.T) {
 		t.Errorf("no scan on record: events = %q, want none", types(got.Events))
 	}
 }
+
+// The watchlist shows the model page's photo: the cheapest listing in sale
+// that has a real one, a sold listing's only when none in sale does.
+func TestModelSincePhoto(t *testing.T) {
+	pic := func(r store.Row, url string) store.Row { r.ImageURL = url; return r }
+	const none = "https://shop.example/NowPrinting_L.jpg"
+	for _, c := range []struct {
+		rows []store.Row
+		want string
+	}{
+		{[]store.Row{pic(priced("a", "M", 0, 0, 300), "dear"), pic(priced("b", "M", 0, 0, 200), "cheap"), pic(priced("c", "M", 0, 0, 100), none)}, "cheap"},
+		{[]store.Row{pic(goneOn(priced("a", "M", 0, 0, 100), 3), "sold"), pic(priced("b", "M", 0, 0, 200), "live")}, "live"},
+		{[]store.Row{pic(goneOn(priced("a", "M", 0, 0, 100), 3), "sold"), pic(priced("b", "M", 0, 0, 200), none)}, "sold"},
+		{[]store.Row{pic(priced("a", "M", 0, 0, 100), none)}, ""},
+	} {
+		if m, ok := engine(c.rows...).ModelSince("LOUIS VUITTON", "M", day(1)); !ok || m.ImageURL != c.want {
+			t.Errorf("photo = %q (ok %v), want %q", m.ImageURL, ok, c.want)
+		}
+	}
+}

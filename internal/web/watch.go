@@ -82,6 +82,19 @@ func splitModelKey(key string) (brand, group string, ok bool) {
 	return brand, group, isModel && cut && brand != "" && group != ""
 }
 
+// watchLimited turns away a client over WatchLimit before the index refresh or
+// the body are touched.
+func (s *Server) watchLimited(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if ip := clientIP(r, s.TrustProxy); s.WatchLimit != nil && !s.WatchLimit.Allow(ip) {
+			s.Log.Info("watch rate limited")
+			refuse(w, http.StatusTooManyRequests, "rate_limited", "查詢得太頻繁了，請稍等一下再試", s.WatchLimit.Wait(ip))
+			return
+		}
+		next(w, r)
+	}
+}
+
 func (s *Server) watch(r *http.Request) (any, int, error) {
 	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxWatchBody))
 	if err != nil {
@@ -129,7 +142,7 @@ func (s *Server) watchSince(entries []watchEntry) watchView {
 		if brand, group, ok := splitModelKey(en.Key); ok {
 			out.Kind = "model"
 			if m, ok := s.Radar.ModelSince(brand, group, en.At); ok {
-				out.Found, out.Model, evs = true, s.watchedModel(m), m.Events
+				out.Found, out.Model, evs = true, watchedModelOf(m), m.Events
 			}
 		} else if src, id, ok := strings.Cut(en.Key, ":"); ok && src != "" && src != "model" && id != "" {
 			out.Kind = "listing"
@@ -161,17 +174,8 @@ func (s *Server) watchSince(entries []watchEntry) watchView {
 	return v
 }
 
-func (s *Server) watchedModel(m radar.ModelSince) *watchedModel {
-	out := &watchedModel{Brand: m.Stats.Brand, GroupKey: m.Stats.GroupKey, ModelName: m.Stats.ModelName,
-		ModelCode: m.Stats.ModelCode, Active: m.Stats.Active, MinTWD: m.MinTWD, MedianTWD: m.MedianTWD,
+func watchedModelOf(m radar.ModelSince) *watchedModel {
+	return &watchedModel{Brand: m.Stats.Brand, GroupKey: m.Stats.GroupKey, ModelName: m.Stats.ModelName,
+		ModelCode: m.Stats.ModelCode, ImageURL: m.ImageURL, Active: m.Stats.Active, MinTWD: m.MinTWD, MedianTWD: m.MedianTWD,
 		ActiveThen: m.ActiveThen, MedianThenTWD: m.MedianThenTWD, NewSince: m.NewSince}
-	// As the model page: the stats' image can be the shop's placeholder.
-	_, items, _ := s.Radar.Model(m.Stats.Brand, m.Stats.GroupKey)
-	for _, it := range items {
-		if !it.PhotoPending && it.ImageURL != "" {
-			out.ImageURL = it.ImageURL
-			break
-		}
-	}
-	return out
 }

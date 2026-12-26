@@ -49,7 +49,11 @@ type ModelSince struct {
 	ActiveThen        int   // as of the tracked-at time
 	MedianThenTWD     int64 // 0 when none was active then
 	NewSince          int   // arrivals after it, sold ones included
-	Events            []WatchEvent
+	// ImageURL is the photo the model page shows: the cheapest active
+	// listing's with a real one, else any listing's, else "". The stats' own
+	// can be the shop's placeholder.
+	ImageURL string
+	Events   []WatchEvent
 }
 
 // markAppeared sets appeared on the items that are new arrivals: a shop's
@@ -127,15 +131,20 @@ func (e *Engine) ModelSince(brand, group string, t time.Time) (ModelSince, bool)
 	out.MinTWD, out.MedianTWD = e.FX.TWD(out.Stats.MinJPY), e.FX.TWD(out.Stats.MedianJPY)
 
 	var then []float64
-	for _, c := range asOf(g, t) {
-		if c.Status == "active" {
-			then = append(then, float64(c.PriceJPY))
+	was := asOf(t)
+	for _, it := range g {
+		if jpy, gone, ok := was(it); ok && gone == nil {
+			then = append(then, float64(jpy))
 		}
 	}
 	out.ActiveThen, out.MedianThenTWD = len(then), e.FX.TWD(int64(median(then)))
 
 	var arrived, cut []*Item
+	var photo *Item
 	for _, it := range g {
+		if !it.PhotoPending && (photo == nil || shownBefore(it, photo)) {
+			photo = it
+		}
 		switch after := it.FirstSeen.After(t); {
 		case after && it.appeared:
 			out.NewSince++
@@ -145,6 +154,9 @@ func (e *Engine) ModelSince(brand, group string, t time.Time) (ModelSince, bool)
 		case !after && it.Status == "active" && it.Drop != nil && it.Drop.At.After(t) && IsDeal(it):
 			cut = append(cut, it)
 		}
+	}
+	if photo != nil {
+		out.ImageURL = photo.ImageURL
 	}
 	sort.Slice(arrived, func(i, j int) bool { return e.newer(arrived[i], arrived[j]) })
 	sort.Slice(cut, func(i, j int) bool {
@@ -205,33 +217,20 @@ func (e *Engine) dealSince(it *Item, t time.Time) (time.Time, bool) {
 // instant reproduces that valuation and a comparable merely ageing out is not
 // read as a change.
 func (e *Engine) wasDeal(it *Item, group []*Item, t time.Time) bool {
-	then := asOf(group, t)
-	for _, c := range then {
-		if c.ID == it.ID {
-			c.Fair = e.value(c, then, e.builtAt)
-			return IsDeal(c)
-		}
-	}
-	return false
+	return !it.FirstSeen.After(t) && e.value(it, group, e.builtAt, asOf(t)).isDeal()
 }
 
-// asOf returns group as it stood at t. Clones: the index's items are shared
-// with every concurrent reader and must not be rewritten.
-func asOf(group []*Item, t time.Time) []*Item {
-	var out []*Item
-	for _, it := range group {
-		if it.FirstSeen.After(t) {
-			continue
+// asOf reads listings as they stood at t. Rejected: cloning the group with its
+// old prices filled in — dealSince reads a group up to maxInstants times per
+// entry, and copying whole items made that most of a request's cost.
+func asOf(t time.Time) standing {
+	return func(it *Item) (int64, *time.Time, bool) {
+		gone := it.GoneAt
+		if gone != nil && gone.After(t) {
+			gone = nil
 		}
-		c := *it
-		p := pointAt(it, t)
-		c.PriceJPY, c.PriceTWD = p.PriceJPY, p.PriceTWD
-		if c.GoneAt != nil && c.GoneAt.After(t) {
-			c.Status, c.GoneAt = "active", nil
-		}
-		out = append(out, &c)
+		return pointAt(it, t).PriceJPY, gone, !it.FirstSeen.After(t)
 	}
-	return out
 }
 
 // pointAt is the last asking price recorded at or before t, or the first one

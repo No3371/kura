@@ -223,3 +223,33 @@ func TestWatchAPILimits(t *testing.T) {
 		t.Errorf("GET: code %d, want 404", rec.Code)
 	}
 }
+
+// Its own bucket: a visitor over the watchlist limit can still ask a question,
+// and the other way round.
+func TestWatchRateLimit(t *testing.T) {
+	s := testServer(t, &countingAdvisor{})
+	s.ChatLimit, s.WatchLimit = NewClientLimiter(6, 1), NewClientLimiter(60, 2)
+	h := s.Handler()
+	post := func(ip string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/watch", strings.NewReader(`{"entries":[]}`))
+		req.RemoteAddr = ip + ":5000"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	for i := range 2 {
+		if rec := post("203.0.113.7"); rec.Code != http.StatusOK {
+			t.Fatalf("query %d within burst: %d %s", i, rec.Code, rec.Body)
+		}
+	}
+	rec := post("203.0.113.7")
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "1" || !strings.Contains(rec.Body.String(), `"code":"rate_limited"`) {
+		t.Errorf("over the limit: %d %s, Retry-After %q", rec.Code, rec.Body, rec.Header().Get("Retry-After"))
+	}
+	if rec := post("198.51.100.2"); rec.Code != http.StatusOK {
+		t.Errorf("another client: %d", rec.Code)
+	}
+	if rec := postChat(h, "203.0.113.7:5000", "", "愛馬仕"); rec.Code != http.StatusOK {
+		t.Errorf("chat after a spent watch bucket: %d", rec.Code)
+	}
+}

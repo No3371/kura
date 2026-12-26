@@ -51,6 +51,7 @@ type config struct {
 	judgeBudget                time.Duration
 	chatRate, chatBurst        int
 	chatDaily                  int
+	watchRate                  int
 	banAfter                   int
 	banFor                     time.Duration
 	trustProxy                 bool
@@ -91,6 +92,7 @@ func main() {
 		fs.IntVar(&c.chatRate, "chat-rate", 6, "chat turns per minute per client IP (0 = no limit)")
 		fs.IntVar(&c.chatBurst, "chat-burst", 3, "chat turns a client may send at once before -chat-rate applies")
 		fs.IntVar(&c.chatDaily, "chat-daily", 300, "chat turns per Taiwan calendar day across all clients (0 = no cap); past it the rule-based advisor answers")
+		fs.IntVar(&c.watchRate, "watch-rate", 60, "watchlist queries (POST /api/watch) per minute per client IP, half of them at once (0 = no limit)")
 		fs.IntVar(&c.banAfter, "ban-after", 5, "gate-blocked chat turns from one client IP within an hour before it is banned (0 = no bans; needs -judge enforce)")
 		fs.DurationVar(&c.banFor, "ban-for", 12*time.Hour, "how long a banned client IP is refused chat")
 		fs.BoolVar(&c.trustProxy, "trust-proxy", false, "behind one reverse proxy (e.g. Railway): rate-limit and ban on the last X-Forwarded-For hop instead of the peer address")
@@ -265,9 +267,15 @@ func runServe(ctx context.Context, c config, log *slog.Logger) error {
 	if adv, err = gateAdvisor(adv, c, os.Getenv("TYPESAFE_API_KEY"), log); err != nil {
 		return err
 	}
-	var limiter *web.ChatLimiter
+	var limiter *web.ClientLimiter
 	if c.chatRate > 0 {
-		limiter = web.NewChatLimiter(c.chatRate, c.chatBurst)
+		limiter = web.NewClientLimiter(c.chatRate, c.chatBurst)
+	}
+	var watchLimiter *web.ClientLimiter
+	if c.watchRate > 0 {
+		// Half a minute's worth at once: tracking a shelf of bags one after
+		// another asks again after each.
+		watchLimiter = web.NewClientLimiter(c.watchRate, max(c.watchRate/2, 1))
 	}
 	var bans *web.Banlist
 	if c.banAfter > 0 {
@@ -283,7 +291,7 @@ func runServe(ctx context.Context, c config, log *slog.Logger) error {
 	}
 	srv := &web.Server{Store: d.store, Radar: eng, FX: d.fx, Advisor: adv, Log: log,
 		Crawl: d.crawlOnce(log), Refresh: d.crawler.RefreshAll, NoCrawlAPI: c.noCrawlAPI, BaseCtx: ctx,
-		Cadence: cadence, ChatLimit: limiter, Budget: budget, Bans: bans, TrustProxy: c.trustProxy}
+		Cadence: cadence, ChatLimit: limiter, WatchLimit: watchLimiter, Budget: budget, Bans: bans, TrustProxy: c.trustProxy}
 	go crawl.Schedule{Every: c.every, RefreshEvery: c.refreshEvery, OnStart: c.crawlOnStart,
 		Crawl: srv.RunCrawl, Refresh: srv.RunRefresh}.Run(ctx)
 

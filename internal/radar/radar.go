@@ -281,7 +281,7 @@ func (e *Engine) build(rows []store.Row, onboarded map[store.Pair]time.Time, sca
 	}
 	for _, it := range items {
 		if it.Status == "active" && it.GroupKey != "" {
-			it.Fair = e.value(it, groups[groupID(it.Brand, it.GroupKey)], now)
+			it.Fair = e.value(it, groups[groupID(it.Brand, it.GroupKey)], now, today)
 		}
 	}
 	e.mu.Lock()
@@ -347,15 +347,26 @@ func photoPending(url string) bool {
 	return url == "" || strings.Contains(url, "/NowPrinting")
 }
 
-// value estimates fair price for it from its group.
-func (e *Engine) value(it *Item, group []*Item, now time.Time) *Valuation {
+// standing is a listing's asking price and gone date at some moment; ok is
+// false when Kura had not seen the listing by then.
+type standing func(*Item) (jpy int64, gone *time.Time, ok bool)
+
+func today(it *Item) (int64, *time.Time, bool) { return it.PriceJPY, it.GoneAt, true }
+
+// value estimates fair price for it from its group, with both as they stand
+// at the moment `at` describes; now is what the comparable window counts from.
+func (e *Engine) value(it *Item, group []*Item, now time.Time, at standing) *Valuation {
 	rank := listing.Rank(it.Rank)
-	var same, adjusted []float64
+	same, adjusted := make([]float64, 0, len(group)), make([]float64, 0, len(group))
 	for _, c := range group {
-		if c == it || (c.GoneAt != nil && now.Sub(*c.GoneAt) > compWindow) {
+		if c == it {
 			continue
 		}
-		p := float64(c.PriceJPY)
+		jpy, gone, ok := at(c)
+		if !ok || gone != nil && now.Sub(*gone) > compWindow {
+			continue
+		}
+		p := float64(jpy)
 		cr := listing.Rank(c.Rank)
 		// "Same condition" means the same grader said the same thing: grades
 		// from different sources are only comparable through the rank bridge.
@@ -404,7 +415,8 @@ func (e *Engine) value(it *Item, group []*Item, now time.Time) *Valuation {
 	}
 	v.Confidence = []string{"low", "low", "medium", "high"}[max(level, -1)+1]
 	v.FairTWD = e.FX.TWD(v.FairJPY)
-	v.DealPct = float64(v.FairJPY-it.PriceJPY) / float64(v.FairJPY)
+	asking, _, _ := at(it)
+	v.DealPct = float64(v.FairJPY-asking) / float64(v.FairJPY)
 	v.Anomaly = v.DealPct > AnomalyPct
 	return v
 }
@@ -525,8 +537,10 @@ func (e *Engine) Search(f Filter) (items []Item, total int) {
 // It is the 價格最美 predicate — Home's shelf and count, Browse's switch, the advisor's
 // only_deals and the 低於行情 notifications all use it, so one change
 // here moves them together. Overview's Deals count keeps its own 10% bar.
-func IsDeal(it *Item) bool {
-	return it.Fair != nil && it.Fair.DealPct >= DealMinPct && it.Fair.Confidence != "low" && !it.Fair.Anomaly
+func IsDeal(it *Item) bool { return it.Fair.isDeal() }
+
+func (v *Valuation) isDeal() bool {
+	return v != nil && v.DealPct >= DealMinPct && v.Confidence != "low" && !v.Anomaly
 }
 
 func matchAny(it *Item, kws []string) bool {
@@ -776,13 +790,17 @@ func (e *Engine) Model(brand, key string) (ModelStats, []Item, bool) {
 	for i, it := range g {
 		items[i] = *it
 	}
-	sort.SliceStable(items, func(i, j int) bool {
-		if (items[i].Status == "active") != (items[j].Status == "active") {
-			return items[i].Status == "active"
-		}
-		return items[i].PriceJPY < items[j].PriceJPY
-	})
+	sort.SliceStable(items, func(i, j int) bool { return shownBefore(&items[i], &items[j]) })
 	return e.stats(g), items, true
+}
+
+// shownBefore is the order a model lists its items in: in sale first, then by
+// price.
+func shownBefore(a, b *Item) bool {
+	if (a.Status == "active") != (b.Status == "active") {
+		return a.Status == "active"
+	}
+	return a.PriceJPY < b.PriceJPY
 }
 
 func (e *Engine) stats(g []*Item) ModelStats {

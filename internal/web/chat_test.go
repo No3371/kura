@@ -87,7 +87,7 @@ func errorText(t *testing.T, rec *httptest.ResponseRecorder) string {
 func TestChatRateLimit(t *testing.T) {
 	adv := &countingAdvisor{}
 	s := testServer(t, adv)
-	s.ChatLimit = NewChatLimiter(6, 3)
+	s.ChatLimit = NewClientLimiter(6, 3)
 	h := s.Handler()
 	for i := range 3 {
 		if rec := postChat(h, "203.0.113.7:5000", "", "愛馬仕"); rec.Code != 200 {
@@ -114,8 +114,8 @@ func TestChatRateLimit(t *testing.T) {
 	}
 }
 
-func TestChatLimiterRefills(t *testing.T) {
-	l := NewChatLimiter(6, 3)
+func TestClientLimiterRefills(t *testing.T) {
+	l := NewClientLimiter(6, 3)
 	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	l.now = func() time.Time { return now }
 	for i := range 3 {
@@ -145,8 +145,8 @@ func TestChatLimiterRefills(t *testing.T) {
 	}
 }
 
-func TestChatLimiterSweepsIdleClients(t *testing.T) {
-	l := NewChatLimiter(6, 3)
+func TestClientLimiterSweepsIdleClients(t *testing.T) {
+	l := NewClientLimiter(6, 3)
 	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	l.now = func() time.Time { return now }
 	for i := range sweepAt {
@@ -192,7 +192,7 @@ func TestChatClientIP(t *testing.T) {
 
 func TestChatLimitBehindProxy(t *testing.T) {
 	s := testServer(t, &countingAdvisor{})
-	s.ChatLimit, s.TrustProxy = NewChatLimiter(6, 1), true
+	s.ChatLimit, s.TrustProxy = NewClientLimiter(6, 1), true
 	h := s.Handler()
 	// One proxy address, two shoppers: separate buckets.
 	if rec := postChat(h, "10.0.0.1:1", "", "a"); rec.Code != 200 {
@@ -208,7 +208,7 @@ func TestChatLimitBehindProxy(t *testing.T) {
 
 func TestChatLimitIPv6Prefix(t *testing.T) {
 	s := testServer(t, &countingAdvisor{})
-	s.ChatLimit = NewChatLimiter(6, 1)
+	s.ChatLimit = NewClientLimiter(6, 1)
 	h := s.Handler()
 	if rec := postChat(h, "[2001:db8:0:7::1]:1", "", "a"); rec.Code != 200 {
 		t.Fatal(rec.Code)

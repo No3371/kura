@@ -50,7 +50,10 @@ type Server struct {
 	crawling atomic.Bool // held by a crawl or a refresh; the two never overlap
 	BaseCtx  context.Context
 	// ChatLimit rate-limits POST /api/chat per client IP; nil = no limit.
-	ChatLimit *ChatLimiter
+	ChatLimit *ClientLimiter
+	// WatchLimit does the same for POST /api/watch, apart from ChatLimit: a
+	// visitor tracking a few bags must not use up their questions.
+	WatchLimit *ClientLimiter
 	// Budget caps AI-answered chat turns per day across all clients; past it
 	// an advisor with a stand-in (advisor.Switch) answers by rule, any other
 	// refuses. nil = no cap.
@@ -58,7 +61,7 @@ type Server struct {
 	// Bans refuses POST /api/chat from an IP whose turns the gate keeps
 	// blocking; nil = no bans. Only blocks the gate enforces count.
 	Bans *Banlist
-	// TrustProxy keys ChatLimit and Bans on the last X-Forwarded-For hop, for
+	// TrustProxy keys the limits and Bans on the last X-Forwarded-For hop, for
 	// a deploy behind one reverse proxy (Railway); off, it keys on RemoteAddr.
 	TrustProxy bool
 }
@@ -75,7 +78,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/models", s.api(s.models))
 	mux.HandleFunc("GET /api/models/{brand}/{key}", s.api(s.model))
 	mux.HandleFunc("GET /api/member", s.api(s.member))
-	mux.HandleFunc("POST /api/watch", s.api(s.watch))
+	mux.HandleFunc("POST /api/watch", s.watchLimited(s.api(s.watch)))
 	mux.HandleFunc("GET /api/wanted", s.api(s.wanted))
 	mux.HandleFunc("GET /api/directory", s.api(s.directory))
 	mux.HandleFunc("GET /api/daily", s.api(s.daily))
@@ -536,10 +539,10 @@ func (s *Server) runExclusive(ctx context.Context, name string, f func(context.C
 // classifier call or an advisor turn.
 const maxChatRunes = 1000
 
-// chatError refuses a turn before the stream starts. msg is what the panel
-// shows the shopper; code is what it branches on, so a reworded msg changes
-// nothing there. wait > 0 says when a turn can work again.
-func chatError(w http.ResponseWriter, status int, code, msg string, wait time.Duration) {
+// refuse answers a request Kura will not serve now. msg is what the page
+// can show the visitor; code is what it branches on, so a reworded msg changes
+// nothing there. wait > 0 says when to try again.
+func refuse(w http.ResponseWriter, status int, code, msg string, wait time.Duration) {
 	body := map[string]any{"error": msg, "code": code}
 	if wait > 0 {
 		secs := int(math.Ceil(wait.Seconds()))
@@ -573,13 +576,13 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		if left, banned := s.Bans.Banned(ip); banned {
 			s.Log.Info("chat banned")
 			// A second past the end, so a client that waits it out is not early.
-			chatError(w, http.StatusForbidden, "banned", advisor.BannedText(left), left+time.Second)
+			refuse(w, http.StatusForbidden, "banned", advisor.BannedText(left), left+time.Second)
 			return
 		}
 	}
 	if s.ChatLimit != nil && !s.ChatLimit.Allow(ip) {
 		s.Log.Info("chat rate limited")
-		chatError(w, http.StatusTooManyRequests, "rate_limited", "訊息送得太快了，請稍等一下再試", s.ChatLimit.Wait(ip))
+		refuse(w, http.StatusTooManyRequests, "rate_limited", "訊息送得太快了，請稍等一下再試", s.ChatLimit.Wait(ip))
 		return
 	}
 	var req struct {
@@ -591,15 +594,15 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		// A huge paste trips the byte cap before the rune cap; the shopper
 		// gets the same length message rather than the malformed-request one.
-		chatError(w, http.StatusBadRequest, "too_long", tooLong, 0)
+		refuse(w, http.StatusBadRequest, "too_long", tooLong, 0)
 		return
 	}
 	if err != nil || strings.TrimSpace(req.Message) == "" || req.Session == "" {
-		chatError(w, http.StatusBadRequest, "bad_request", "session and message are required", 0)
+		refuse(w, http.StatusBadRequest, "bad_request", "session and message are required", 0)
 		return
 	}
 	if utf8.RuneCountInString(req.Message) > maxChatRunes {
-		chatError(w, http.StatusBadRequest, "too_long", tooLong, 0)
+		refuse(w, http.StatusBadRequest, "too_long", tooLong, 0)
 		return
 	}
 	// Taken last, so a malformed request never spends the day's budget. Past
@@ -608,7 +611,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	budgetSpent := s.Budget != nil && !s.Budget.Take()
 	if budgetSpent && !advisor.HasDemo(s.Advisor) {
 		s.Log.Warn("chat daily budget spent")
-		chatError(w, http.StatusServiceUnavailable, "budget", "顧問今天的服務量已滿，請明天再來", 0)
+		refuse(w, http.StatusServiceUnavailable, "budget", "顧問今天的服務量已滿，請明天再來", 0)
 		return
 	}
 	if err := s.Radar.Refresh(r.Context()); err != nil {
