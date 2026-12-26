@@ -185,7 +185,7 @@ export async function renderBrowse(main, ov) {
   <nav aria-label="位置" class="k-crumb"><a href="/" class="k-link">首頁</a><span aria-hidden="true">/</span><span aria-current="page" data-browse-h>${esc(h)}</span></nav>
   <div class="k-browse__head"><h1 data-browse-h>${esc(h)}</h1><span class="k-browse__count" aria-live="polite" data-browse-count>${num(data.total)} 件</span></div>
   <p class="k-browse__group" data-browse-group${st.group ? "" : " hidden"}>${groupHTML(st, name)}</p>
-  <form class="k-bf k-bf--wide" aria-label="篩選與排序">${wide.brand}${wide.cat}${wide.cond}${wide.max}${keywordHTML(st, "型號、編號，可用日文：ネヴァーフル", "k-bf__q")}${wide.sort}${dealsHTML(st)}${dropsHTML(st)}</form>
+  <form class="k-bf k-bf--wide" aria-label="篩選與排序">${wide.brand}${wide.cat}${wide.cond}${wide.max}${keywordHTML(st, "型號、編號，可用日文", "k-bf__q")}${wide.sort}${dealsHTML(st)}${dropsHTML(st)}</form>
   <form class="k-bf k-bf--narrow" aria-label="篩選與排序">${keywordHTML(st, "型號、編號，可用日文", "")}
     <div class="k-bf__bar"><button type="button" class="k-bf__toggle" data-browse-toggle aria-expanded="false" aria-controls="bf-panel">${FILTER_ICON}篩選與排序</button>${dealsHTML(st)}</div>
     <div class="k-bf__panel" id="bf-panel" hidden>${narrow.brand}${narrow.cat}${narrow.cond}${narrow.max}${narrow.sort}${dropsHTML(st)}</div>

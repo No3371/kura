@@ -60,7 +60,7 @@ export async function renderModel(main, ov, rawBrand, rawKey) {
       <dl class="k-mstats">${tilesHTML(s, ov)}</dl>
       <div class="k-mtrack">
         <button type="button" class="k-dtrack k-dtrack--model" data-track="${esc(trackKey)}" aria-pressed="${on}">${BELL}<span data-track-text="追蹤這個型號">${on ? "追蹤中" : "追蹤這個型號"}</span></button>
-        <span>有新上架或低於行情時通知你</span>
+        <span>${notice(s)}，會出現在站內通知</span>
         <button type="button" class="k-dtrack k-dtrack--model" data-adv-ask="${esc(prompt)}">問顧問這個型號</button>
       </div>
     </div>
@@ -72,6 +72,10 @@ export async function renderModel(main, ov, rawBrand, rawKey) {
   // the same {name} · {brand} shape in tabs and history.
   return `${name} 型號 · ${s.brand} · Kura 蔵`;
 }
+
+// What tracking a model can report. One known only by name has no estimate
+// better than 低信心, so nothing in it is ever called 低於行情.
+const notice = (s) => (s.group_key.startsWith("name:") ? "有新上架時" : "有新上架，或有一件降到低於行情時");
 
 // Whether sold-derived figures (已售出, 平均找到新主人) may be stated is the
 // server's call (overview sold_stats_ready: enough crawl history), so every

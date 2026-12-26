@@ -68,7 +68,7 @@ export async function refreshFeed() {
 }
 
 export function refreshIfStale() {
-  if (state.status === "failed" || (state.status === "ready" && Date.now() - fetchedAt > STALE)) refreshFeed();
+  if (state.status === "failed" || asked === "" || (state.status === "ready" && Date.now() - fetchedAt > STALE)) refreshFeed();
 }
 
 // One microtask gathers the changes a single click makes (join moves a whole

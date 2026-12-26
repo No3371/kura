@@ -91,7 +91,7 @@
 }
 
 /* Base */
-body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: var(--k-font-ui); -webkit-font-smoothing: antialiased; }
+body { margin: 0; min-height: 100vh; background: var(--k-paper); color: var(--k-ink); font-family: var(--k-font-ui); -webkit-font-smoothing: antialiased; }
 [data-theme] { background: var(--k-paper); color: var(--k-ink); }
 :focus-visible { outline: 2px solid var(--k-focus); outline-offset: 2px; border-radius: var(--k-radius-1); }
 /* !important: component rules set display, which would otherwise beat the attribute. */
@@ -200,13 +200,15 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-signin__on { font-weight: 700; color: var(--k-accent-ink); }
 
 /* Footer */
-.k-footer { margin-top: 72px; background: var(--k-paper-sunk); border-top: 1px solid var(--k-brass); }
+/* On a page shorter than the window the footer sits at its bottom edge: it can
+   only stick as far as the body's end, so a longer page is unaffected. */
+.k-footer { position: sticky; top: 100vh; margin-top: 72px; background: var(--k-paper-sunk); border-top: 1px solid var(--k-brass); }
 .k-footer > .k-wrap { padding-top: 40px; padding-bottom: 104px; display: flex; flex-direction: column; gap: 28px; }
 .k-footer__top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 24px 48px; }
 .k-footer .k-logo { gap: 10px; }
 .k-footer .k-seal { width: 30px; height: 30px; font-size: 18px; box-shadow: none; }
 .k-footer .k-wordmark { font-size: 22px; line-height: normal; }
-.k-footer nav { display: grid; grid-template-columns: repeat(3, minmax(0, max-content)); gap: 4px 40px; font-size: 14px; }
+.k-footer nav { display: grid; grid-template-columns: repeat(4, minmax(0, max-content)); gap: 4px 40px; font-size: 14px; }
 .k-footer nav a { color: var(--k-ink-2); text-decoration: none; min-height: 32px; display: inline-flex; align-items: center; }
 .k-footer__bottom { border-top: 1px solid var(--k-rule); padding-top: 16px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 24px; font-size: 12px; line-height: 1.7; color: var(--k-ink-3); }
 .k-footer__end { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
@@ -539,6 +541,8 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-dot--this { z-index: 1; }
 .k-dot--this::after { width: 14px; height: 14px; background: var(--k-accent-ink); }
 .k-dist__this { position: absolute; transform: translate(14px, -50%); font-size: 12px; font-weight: 700; color: var(--k-accent-ink); white-space: nowrap; pointer-events: none; }
+/* In the last column there is no room on the right at 375px. */
+.k-dist__this.is-last { transform: translate(calc(-100% - 14px), -50%); }
 .k-dist__tip { position: absolute; transform: translate(-50%, calc(-100% - 14px)); background: var(--k-surface); border: 1px solid var(--k-rule-strong); box-shadow: var(--k-shadow);
   padding: 6px 10px; font-size: 12px; line-height: 1.5; color: var(--k-ink); white-space: nowrap; pointer-events: none; z-index: 2; }
 .k-dist__tip .ja { font-family: var(--k-font-ja); }
@@ -548,6 +552,7 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-dist__axis b { font-family: var(--k-font-ja); font-size: 13px; color: var(--k-ink-2); font-weight: 400; }
 .k-dist__axis .is-this b { color: var(--k-ink); font-weight: 700; }
 .k-dist__axis small { font-size: 11px; color: var(--k-ink-3); }
+.k-dist__axis .short { display: none; }
 .k-dist__table { overflow-x: auto; }
 .k-dist__table table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 560px; }
 .k-dist__table thead th { text-align: left; font-weight: 400; color: var(--k-ink-3); padding: 8px 12px 8px 0; border-bottom: 1px solid var(--k-ink-3); }
@@ -578,6 +583,8 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-hist__ptlabel { position: absolute; transform: translate(-50%, calc(-100% - 10px)); font-family: var(--k-font-num); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .k-hist__ptlabel--start { transform: translate(-6px, calc(-100% - 10px)); }
 .k-hist__ptlabel--end { transform: translate(calc(-100% + 6px), calc(-100% - 10px)); }
+.k-hist__ptlabel--after { transform: translate(8px, calc(-100% - 10px)); }
+.k-hist__ptlabel--before { transform: translate(calc(-100% - 8px), calc(-100% - 10px)); }
 .k-hist--steps .k-hist__label { top: auto; bottom: 0; }
 
 /* 型號頁 (reuses .k-crumb, .k-detail__id/__brand/__sub, .k-dtrack, .k-sec__more, .k-row, .k-dist) */
@@ -803,7 +810,10 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   .k-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .k-hero { gap: 40px; }
   .k-hero__fig { margin: 0 16px 0 0; }
-  .k-hero__tag { right: -16px; width: 240px; }
+  /* The Japanese original stays on the detail page: with it the tag reaches down
+     over the prices of the first 大家都在找 row. */
+  .k-hero__tag { right: -16px; width: 240px; top: 72%; }
+  .k-hero__tag .k-tag__ja { display: none; }
   /* The demand line moves under the model; the figures keep the last column. */
   .k-want__row { grid-template-columns: 48px 80px minmax(0, 1fr) auto; }
   .k-want__rank, .k-want__mat { grid-row: 1 / span 2; }
@@ -815,7 +825,7 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
 /* Mobile (canvas 375 artboards) */
 @media (max-width: 767px) {
   .k-wrap { padding: 0 16px; }
-  .k-header { flex-wrap: nowrap; gap: 4px; padding: 14px 0 0; }
+  .k-header { flex-wrap: nowrap; gap: 4px; padding: 14px 0 10px; }
   .k-search, .k-join { display: none; }
   .k-search-icon { display: flex; }
   .k-acct__name { display: none; }
@@ -824,7 +834,7 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   /* Opened from the icon (search.js): the field takes a row of its own under
      the header's. 16px in fields: below that iOS zooms the page on focus. */
   .k-header.is-searching { flex-wrap: wrap; }
-  .is-searching .k-search { display: flex; order: 1; flex: 1 0 100%; max-width: none; height: 44px; margin-bottom: 14px; }
+  .is-searching .k-search { display: flex; order: 1; flex: 1 0 100%; max-width: none; height: 44px; margin: 6px 0 4px; }
   /* The ring goes round the pill: round the input it would cross its border. */
   .is-searching .k-search:has(input:focus-visible) { outline: 2px solid var(--k-focus); outline-offset: 2px; border-radius: 999px; }
   .is-searching .k-search input { outline: none; }
@@ -860,7 +870,7 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   .k-hero__tag .k-tag__head { font-size: 10px; letter-spacing: .12em; }
   .k-hero__tag .k-tag__label { font-size: 24px; }
   .k-hero__tag .k-tag__zh { font-size: 13px; line-height: 1.5; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-  .k-hero__tag .k-tag__ja, .k-hero__tag .k-tag__foot { display: none; }
+  .k-hero__tag .k-tag__foot { display: none; }
   .k-want__row { grid-template-columns: 28px 64px minmax(0, 1fr); gap: 4px 14px; padding: 16px 0; align-items: start; }
   .k-want__rank, .k-want__mat { grid-row: 1 / span 3; }
   .k-want__rank { font-size: 30px; }
@@ -884,6 +894,8 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   .k-mdir__tile { padding: 16px 0; }
   .k-footer > .k-wrap { padding-bottom: 96px; }
   .k-footer nav { grid-template-columns: repeat(2, minmax(0, max-content)); }
+  .k-dist__axis .full { display: none; }
+  .k-dist__axis .short { display: inline; }
   .k-crumb { padding: 16px 0 8px; }
   /* stretch on both tops: the desktop grids' align-items: start would shrink
      the mat (a photo-less listing or model shows only an icon) and the info

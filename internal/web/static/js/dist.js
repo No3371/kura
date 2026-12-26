@@ -31,6 +31,12 @@ const shortTWD = (v) => (v >= 10000 ? (v / 10000).toFixed(v % 10000 ? 1 : 0) + "
 
 const gradeName = (g) => g.label || g.code;
 
+// Axis text for one grade. Nine columns on a phone leave about 33px each, where
+// a label like 「SA：非常にきれい」 breaks one or two characters to a line, so the
+// CSS shows the short code there; the table view keeps the full names.
+const axisHTML = ({ grade, stat }) => `<b><span class="full">${esc(gradeName(grade))}</span><span class="short">${esc(grade.short || gradeName(grade))}</span></b>` +
+  `<small>${stat ? `<span class="full">在售 ${num(stat.count)}</span><span class="short">${num(stat.count)} 件</span>` : "—"}</small>`;
+
 // distHTML renders the section, or "" when no listing in the group has a grade.
 // thisId marks one listing (detail page); null renders the plain model chart.
 //
@@ -76,7 +82,7 @@ export function distHTML({ stats, items, schemes = [], thisId = null }) {
   let charts = "", rows = "";
   for (const { scheme, cols } of ladders) {
     const shop = scheme.shop || scheme.source;
-    let thisPt = null, thisCol = null;
+    let thisPt = null, thisCol = null, thisLast = false;
     let dots = "", medians = "", active = 0;
     // A % in `left` resolves against the plot width, so (50 / cols)% is half a column.
     const reach = `clamp(0px, ${(50 / cols.length).toFixed(2)}% - 8px, ${LANE_MAX}px)`;
@@ -94,20 +100,21 @@ export function distHTML({ stats, items, schemes = [], thisId = null }) {
         if (isThis) {
           thisPt = { p, left, top: top(p.price_twd), dot };
           thisCol = col;
+          thisLast = i === cols.length - 1;
         } else {
           dots += dot;
         }
       });
     });
     // This listing's dot goes last so it paints above its neighbours.
-    if (thisPt) dots += thisPt.dot + `<span class="k-dist__this" style="left:${thisPt.left};top:${thisPt.top}">此件</span>`;
+    if (thisPt) dots += thisPt.dot + `<span class="k-dist__this${thisLast ? " is-last" : ""}" style="left:${thisPt.left};top:${thisPt.top}">此件</span>`;
 
     let summary = `${stats.model_name} ${shop} 各等級的價格分布，在售 ${num(active)} 件`;
     if (thisCol?.stat) summary += `；${gradeName(thisCol.grade)} 中位數 ${twd(thisCol.stat.median_twd)}`;
     if (thisPt) summary += `，此件 ${twd(thisPt.p.price_twd)}`;
     summary += "。可切換為表格檢視。";
 
-    const axis = cols.map((col) => `<div${col === thisCol ? ` class="is-this"` : ""}><b>${esc(gradeName(col.grade))}</b><small>${col.stat ? `在售 ${num(col.stat.count)}` : "—"}</small></div>`).join("");
+    const axis = cols.map((col) => `<div${col === thisCol ? ` class="is-this"` : ""}>${axisHTML(col)}</div>`).join("");
     // Scheme names lead with the shop ("BRAND OFF 商品ランク"), which the
     // heading already names; the caption keeps only the rest.
     const name = scheme.name?.startsWith(shop) ? scheme.name.slice(shop.length).trim() : scheme.name ?? "";

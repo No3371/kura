@@ -110,7 +110,7 @@ function actionsHTML(it, sold) {
   const ask = `<button type="button" class="k-dtrack" data-adv-ask="${esc(prompt)}">問顧問這件</button>`;
   const fine = sold
     ? `Kura 不販售商品。購買、付款與寄送都在 ${shop} 完成。`
-    : `追蹤後，降價或售出時會通知你。<br>Kura 不販售商品。購買、付款與寄送都在 ${shop} 完成。`;
+    : `追蹤後，降價或售出時會出現在站內通知。<br>Kura 不販售商品。購買、付款與寄送都在 ${shop} 完成。`;
   return `<div class="k-detail__actions">${cta}${track}${ask}</div><p class="k-detail__fine">${fine}</p>`;
 }
 
@@ -158,7 +158,7 @@ function fairHTML(it, v, name, m) {
   const how = `<div><a href="/methodology" class="k-link">行情怎麼算</a></div>`;
   let body;
   if (!f) {
-    body = `<p>同型號的比較樣本不足 ${m.min_comps} 件，暫不估計行情。</p><dl>${how}</dl>`;
+    body = `<p>${it.group_key ? `同型號可以比較的商品不到 ${m.min_comps} 件` : "店家沒有標出型號，找不到同型號的商品來比較"}，暫不估計行情。</p><dl>${how}</dl>`;
   } else {
     const g = esc(it.condition?.label);
     const n = esc(name);
@@ -216,11 +216,14 @@ function historyHTML(it, sold) {
   let d = `M${f2(x(t0))} ${f2(y(h[0].price_twd))}`;
   for (const p of h.slice(1)) d += ` H${f2(x(new Date(p.at).getTime()))} V${f2(y(p.price_twd))}`;
   d += " H100";
-  const pts = h.map((p) => {
+  const pts = h.map((p, i) => {
     const px = x(new Date(p.at).getTime());
     const pos = `left:${f2(px)}%;top:${f2(y(p.price_twd))}%`;
     // Labels near either end align inward so they never spill past the strip.
-    const edge = px < 15 ? " k-hist__ptlabel--start" : px > 85 ? " k-hist__ptlabel--end" : "";
+    // A drop reaches its point from above, where a centred label would sit on
+    // the line, so that label stands beside it.
+    const drop = i > 0 && p.price_twd < h[i - 1].price_twd;
+    const edge = drop ? (px > 75 ? " k-hist__ptlabel--before" : " k-hist__ptlabel--after") : px < 15 ? " k-hist__ptlabel--start" : px > 85 ? " k-hist__ptlabel--end" : "";
     return `<span class="k-hist__pt" style="${pos}" title="${ymd(p.at)} ${twd(p.price_twd)}"></span><span class="k-hist__ptlabel${edge}" style="${pos}">${twd(p.price_twd)}</span>`;
   }).join("");
   const now = `<span class="k-hist__pt k-hist__pt--now" style="left:100%;top:${f2(y(h[h.length - 1].price_twd))}%"></span>`;

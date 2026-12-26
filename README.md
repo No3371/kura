@@ -50,7 +50,7 @@ flowchart LR
 | `internal/radar` | Fair value, deal score, confidence, drops, per-model stats |
 | `internal/advisor` | Claude and OpenAI agents, tool implementations, offline mock, chat gate |
 | `internal/judge` | Plain-HTTP client for TypeSafe Jev (typed classification questions) |
-| `internal/web` | API, SSE chat endpoint with per-IP rate limit, embedded vanilla-JS UI |
+| `internal/web` | API, SSE chat endpoint, per-IP rate limits, embedded vanilla-JS UI |
 
 ## Design decisions worth reading
 
@@ -280,10 +280,13 @@ only place it is computed.
 - **Mock mode.** With neither key, a rule-based advisor answers (`mock.go`, `mock_parse.go`).
   It reads brands, bag types, popular model nicknames, model codes, budgets and condition
   wording from zh-TW text, and calls the same four tools: find, price of a model, market by
-  brand, one listing, similar listings. It remembers what it listed, so 「第二個呢」 and
-  「有沒有更便宜的」 work. It is rules, not a model: a search reply states the conditions it
-  read, a search with no match says which condition it dropped, and what it cannot judge
-  (colour, size, occasion) it says so. The panel labels it 示範模式.
+  brand, one listing, similar listings, two to four listings side by side, brands in sale. It
+  remembers what it listed, so 「第二個呢」, 「有沒有更便宜的」 and 「第一件跟第二件哪個比較好」 work.
+  It is rules, not a model: a search reply states the conditions it read, a search with no
+  match says which condition it dropped, and it says so when it cannot judge something
+  (colour, size, occasion) or Kura has no data on it (wallets, brands it does not track). A
+  comparison names the better listing per point (price, estimate, one shop's grades), and
+  never ranks two shops' grades against each other. The panel labels it 示範模式.
 - **A panel that survives.** The conversation is kept in the tab's `sessionStorage` and is
   back after a reload; a reply can be stopped, and one that failed or was cut off can be asked
   again. A gate block offers no retry, since resending it would count towards a ban.
@@ -411,6 +414,7 @@ export TYPESAFE_API_KEY=...              # optional; turns on the chat gate in s
 | `-judge-model` | `jev-1.14.0` (`KURA_JUDGE_MODEL`) | Jev model id (keep it versioned) |
 | `-judge-budget` | `800ms` | Longest wait for the gate's verdict before the turn fails open |
 | `-chat-rate` · `-chat-burst` | `6` · `3` | Chat turns per minute per client IP, and the burst allowance (`-chat-rate 0` = no limit) |
+| `-watch-rate` | `60` | Watchlist queries (`POST /api/watch`) per minute per client IP, half of them at once (`0` = no limit) |
 | `-chat-daily` | `300` | Chat turns per Taiwan calendar day across all clients; past it the rule-based advisor answers (`0` = no cap) |
 | `-ban-after` · `-ban-for` | `5` · `12h` | Gate-blocked turns from one client IP within an hour before it is refused chat for the ban duration (`-ban-after 0` = no bans; has no effect unless `-judge enforce`) |
 | `-trust-proxy` | off | Rate-limit and ban on the last `X-Forwarded-For` hop (set behind one reverse proxy, e.g. Railway) |
@@ -429,7 +433,7 @@ default delay. ALLU adds at most 10 pages per brand.
 | `GET /api/directory?brand=&sort=&limit=&offset=` | Models with listings in sale, paged; `sort` = `listed`, `price_asc` or `price_desc` |
 | `GET /api/drops` | Recent price cuts |
 | `GET /api/member` | Three demo personas, each with a watchlist picked from live models and listings and a backdated tracked-at per entry; an entry's events come from `/api/watch` |
-| `POST /api/watch` `{entries: [{key, at}]}` | What happened to tracked listings (`{source}:{id}`) and models (`model:{brand}/{group_key}`) since `at`: each entry now, and `drop`, `gone`, `new` and `below` events from recorded changes. Stateless: the watchlist lives in the visitor's browser, and entries are neither stored nor logged. Unknown keys return `found: false`; 400 over 100 entries, 512 bytes a key or 64 KiB |
+| `POST /api/watch` `{entries: [{key, at}]}` | What happened to tracked listings (`{source}:{id}`) and models (`model:{brand}/{group_key}`) since `at`: each entry now, and `drop`, `gone`, `new` and `below` events from recorded changes. Stateless: the watchlist lives in the visitor's browser, and entries are neither stored nor logged. Unknown keys return `found: false`; 429 over `-watch-rate`, 400 over 100 entries, 512 bytes a key or 64 KiB |
 | `GET /api/pipeline` | Crawl cadence, per-shop freshness, and the latest full crawls and refreshes with a status each |
 | `POST /api/chat` `{session, message}` | Advisor, streamed as Server-Sent Events: `session` first (who answers, whether the conversation is remembered), then `tool_call`, `tool_result`, `listings`, `text`, `suggest`, `error`, and always `done` last. Refusals are JSON `{error, code, retry_after}`: 429 over the rate limit, 403 while banned, 400 over 1,000 characters |
 | `POST /api/crawl` | Start a crawl in the background |
