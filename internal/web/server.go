@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/models", s.api(s.models))
 	mux.HandleFunc("GET /api/models/{brand}/{key}", s.api(s.model))
 	mux.HandleFunc("GET /api/member", s.api(s.member))
+	mux.HandleFunc("POST /api/watch", s.api(s.watch))
 	mux.HandleFunc("GET /api/wanted", s.api(s.wanted))
 	mux.HandleFunc("GET /api/directory", s.api(s.directory))
 	mux.HandleFunc("GET /api/daily", s.api(s.daily))

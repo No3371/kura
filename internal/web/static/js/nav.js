@@ -3,13 +3,12 @@
 // importing the router (app.js imports every view: a view importing app.js
 // would be a cycle).
 //
-// popstate also fires for in-page #fragment steps (加入會員, the member
-// header's 追蹤清單 and 通知設定 links are href="#"); only a new path or query
-// is a different view. The test compares against `current`, so every write
-// that changes the path or query goes through here: a bare
-// history.replaceState would leave `current` stale, and the next #fragment
-// step would re-render the view, dropping loaded pages, an open filter panel
-// and the scroll position.
+// popstate also fires for in-page #fragment steps (the listing page's link to
+// its own 行情估價 section); only a new path or query is a different view. The
+// test compares against `current`, so every write that changes the path or
+// query goes through here: a bare history.replaceState would leave `current`
+// stale, and the next #fragment step would re-render the view, dropping loaded
+// pages, an open filter panel and the scroll position.
 
 const here = () => location.pathname + location.search;
 
@@ -21,8 +20,7 @@ const here = () => location.pathname + location.search;
 // put back once the router has rendered the entry's view. The map lives in
 // memory: a reload, or a return from another site that reloads the page,
 // starts at the top. A #fragment step renders nothing and restores nothing:
-// its entry shares the view's key, so Back from a placeholder href="#" link,
-// which jumps to the top, stays at the top.
+// its entry shares the view's key, so Back from one leaves the page where it is.
 history.scrollRestoration = "manual";
 const scrolls = new Map();
 let onScreen = null; // the key of the entry whose view is in <main>

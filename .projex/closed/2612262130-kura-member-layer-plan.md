@@ -1,12 +1,16 @@
 # Kura Member Layer — sign-in, watchlist, reacting notifications, settings
 
-> **Status:** Ready
+> **Status:** Complete
 > **Created:** 2026-12-26
 > **Author:** Claude (planner)
 > **Parent:** 2610130420-kura-roadmap-nav.md
 > **Source:** Orchestrator slice "member" of "Complete the whole site"
 > **Related Projex:** 2610130449-kura-mock-def.md (Boundaries binding) | 2610131037-kura-member-notifications-audit.md (existing feed's findings) | 2610131010-kura-member-notifications-plan.md (closed; built the current header + feed)
 > **Worktree:** Yes
+> **Completed:** 2026-12-26
+> **Walkthrough:** 2612262130-kura-member-layer-walkthrough.md
+> **Log:** 2612262130-kura-member-layer-log.md
+> **Audit:** 2612262230-kura-member-layer-audit.md
 
 ---
 
@@ -29,16 +33,16 @@ Every header control works. 登入 opens a picker of three demo personas; 加入
 
 ### Success Criteria
 
-- [ ] No `href="#"` in `index.html`; every header control does what its label says, by mouse and keyboard.
-- [ ] Picker lists 3 personas (+ the device profile when one exists), says it is a demonstration, asks for no password.
-- [ ] `/join` creates a device-only profile from a display name; the name is in no network request.
-- [ ] Reload and a new tab keep the active profile. Each profile (guest, each persona, device) has its own watchlist, read marks and settings; sign-out returns to the guest's list unchanged.
-- [ ] `/watchlist`: listings + models, price, valuation, change since tracked, sold marked, un-track with undo, empty state; works as guest.
-- [ ] `POST /api/watch` returns `drop | gone | new | below` events, each a recorded change after that entry's tracked-at; server writes nothing.
-- [ ] `/settings` toggles change feed and badge at once, and state that notifications appear only in Kura and are never mailed.
-- [ ] `go vet ./... && go test ./...` green, including the tests in Steps 1–3.
-- [ ] 1280 + 375 px, light + dark: no horizontal scroll, no console error, AA contrast, targets ≥ 24 px, visible focus.
-- [ ] `/methodology` 哪些是示範 and README describe the shipped behaviour.
+- [x] No `href="#"` in `index.html`; every header control does what its label says, by mouse and keyboard.
+- [x] Picker lists 3 personas (+ the device profile when one exists), says it is a demonstration, asks for no password.
+- [x] `/join` creates a device-only profile from a display name; the name is in no network request.
+- [x] Reload and a new tab keep the active profile. Each profile (guest, each persona, device) has its own watchlist, read marks and settings; sign-out returns to the guest's list unchanged.
+- [x] `/watchlist`: listings + models, price, valuation, change since tracked, sold marked, un-track with undo, empty state; works as guest.
+- [x] `POST /api/watch` returns `drop | gone | new | below` events, each a recorded change after that entry's tracked-at; server writes nothing.
+- [x] `/settings` toggles change feed and badge at once, and state that notifications appear only in Kura and are never mailed.
+- [x] `go vet ./... && go test ./...` green, including the tests in Steps 1–3.
+- [x] 1280 + 375 px, light + dark: no horizontal scroll, no console error, AA contrast, targets ≥ 24 px, visible focus.
+- [x] `/methodology` 哪些是示範 and README describe the shipped behaviour.
 
 ### Out of Scope
 

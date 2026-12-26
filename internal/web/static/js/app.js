@@ -10,6 +10,9 @@ import { renderPipeline } from "./pipeline.js";
 import { go, keepViewState, markRendered, moved, rememberScroll, setRenderer, viewShown } from "./nav.js";
 import { initAdvisor } from "./advisor.js";
 import { initNotify } from "./notify.js";
+import { initAccount } from "./account.js";
+import { renderWatchlist } from "./watchlist.js";
+import { renderJoin, renderSettings } from "./profile.js";
 import { initTheme } from "./theme.js";
 import "./search.js";
 
@@ -26,6 +29,9 @@ const routes = [
   [/^\/listing\/([^/]+)$/, renderDetail, "商品頁 · Kura 蔵"],
   [/^\/model\/([^/]+)\/([^/]+)$/, renderModel, "型號頁 · Kura 蔵"],
   [/^\/methodology$/, renderMethodology, "行情怎麼算 · Kura 蔵"],
+  [/^\/watchlist$/, renderWatchlist, "追蹤清單 · Kura 蔵"],
+  [/^\/settings$/, renderSettings, "通知設定 · Kura 蔵"],
+  [/^\/join$/, renderJoin, "加入會員 · Kura 蔵"],
   [/^\/pipeline$/, renderPipeline, "資料管線 · Kura 蔵"],
   [/^\/about$/, renderAbout, "關於 Kura · Kura 蔵"],
   [/^\/faq$/, renderFAQ, "常見問題 · Kura 蔵"],
@@ -166,6 +172,7 @@ addEventListener("popstate", () => {
 
 initAdvisor(overview());
 initNotify();
+initAccount();
 initTheme();
 
 render();

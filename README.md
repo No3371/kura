@@ -190,8 +190,8 @@ shows the last successful read. Stored crawl errors stay in the database and the
 the API sends only a status.
 
 ### Newest listings
-最新上架 (Home's shelf, Browse's newest sort, the advisor's `newest`, the demo member's
-新上架) is one order: what Kura's latest scans found. Each listing belongs to the crawl run
+最新上架 (Home's shelf, Browse's newest sort, the advisor's `newest`) is one order: what
+Kura's latest scans found. Each listing belongs to the crawl run
 that first saw it, and the latest run comes first — a shop crawled today leads one last
 crawled two days ago, whether or not either has completed a sweep. Inside one run the shop's
 list order stands: BRAND OFF and ALLU are swept newest first, so a run's earliest first seen
@@ -201,6 +201,10 @@ Kura found most recently, not when the shop listed it: a shop's first crawl take
 whole catalogue at once. A `-refresh-every` refresh is a run like any other, so its new bags
 lead. A new bag deeper than the pages it reads is found by the next full crawl, and then leads
 as the newer find.
+
+A tracked model's 新上架 notification leaves that first catalogue out: it covers listings
+first seen after the shop and brand's first complete sweep or, where no sweep has completed,
+found by a later scan than the first one that found stock.
 
 Days to sell is stricter: it counts only listings Kura saw appear — first seen after the
 first complete sweep of their shop and brand. A shop or brand added later starts with its own
@@ -412,7 +416,8 @@ default delay. ALLU adds at most 10 pages per brand.
 | `GET /api/models?brand=` · `GET /api/models/{brand}/{key}` | Per-model statistics |
 | `GET /api/directory?brand=&sort=&limit=&offset=` | Models with listings in sale, paged; `sort` = `listed`, `price_asc` or `price_desc` |
 | `GET /api/drops` | Recent price cuts |
-| `GET /api/member` | Demo member 林小姐: a watchlist picked from live models and listings, the price cuts and sales the crawl observed on it, and each tracked model's newest listing (see *Newest listings*) |
+| `GET /api/member` | Three demo personas, each with a watchlist picked from live models and listings and a backdated tracked-at per entry; an entry's events come from `/api/watch` |
+| `POST /api/watch` `{entries: [{key, at}]}` | What happened to tracked listings (`{source}:{id}`) and models (`model:{brand}/{group_key}`) since `at`: each entry now, and `drop`, `gone`, `new` and `below` events from recorded changes. Stateless: the watchlist lives in the visitor's browser, and entries are neither stored nor logged. Unknown keys return `found: false`; 400 over 100 entries, 512 bytes a key or 64 KiB |
 | `GET /api/pipeline` | Crawl cadence, per-shop freshness, and the latest full crawls and refreshes with a status each |
 | `POST /api/chat` `{session, message}` | Advisor, streamed as Server-Sent Events; 429 over the rate limit, 400 over 1,000 characters |
 | `POST /api/crawl` | Start a crawl in the background |

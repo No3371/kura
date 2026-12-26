@@ -38,24 +38,37 @@
       <label><span class="k-sr">搜尋</span><input type="search" name="q" placeholder="搜尋型號、編號，可用日文"></label>
     </form>
     <a class="k-search-icon" href="/browse" aria-label="搜尋"><svg width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4.5"></circle><path d="M10.5 10.5 14 14"></path></svg></a>
-    <div class="k-guest">
-      <a href="#" class="k-link" data-signin>登入</a>
-      <a href="#" class="k-join">加入會員</a>
-    </div>
-    <div class="k-member" hidden>
-      <div class="k-notif">
-        <button type="button" class="k-iconbtn k-bell" aria-expanded="false" aria-controls="k-notif" aria-label="通知" title="通知">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z"></path><path d="M10 20.5a2 2 0 0 0 4 0"></path></svg>
-          <span class="k-bell__count" aria-hidden="true" hidden></span>
-        </button>
-        <section id="k-notif" class="k-notif__panel" role="dialog" aria-label="通知" hidden>
-          <header class="k-notif__head"><h2 tabindex="-1">通知</h2><button type="button" class="k-link k-notif__readall">全部標為已讀</button></header>
-          <ol class="k-notif__list"></ol>
-          <footer class="k-notif__foot"><a href="#" class="k-link" data-watch-count>追蹤清單（0）</a><a href="#" class="k-link">通知設定</a></footer>
+    <div class="k-user">
+      <div class="k-tools" hidden>
+        <div class="k-notif">
+          <button type="button" class="k-iconbtn k-bell" aria-expanded="false" aria-controls="k-notif" aria-label="通知" title="通知">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2H4.5z"></path><path d="M10 20.5a2 2 0 0 0 4 0"></path></svg>
+            <span class="k-bell__count" aria-hidden="true" hidden></span>
+          </button>
+          <section id="k-notif" class="k-notif__panel" role="dialog" aria-label="通知" hidden>
+            <header class="k-notif__head"><h2 tabindex="-1">通知</h2><button type="button" class="k-link k-notif__readall">全部標為已讀</button></header>
+            <ol class="k-notif__list"></ol>
+            <footer class="k-notif__foot"><a href="/watchlist" class="k-link" data-watch-count>追蹤清單（0）</a><a href="/settings" class="k-link">通知設定</a></footer>
+          </section>
+        </div>
+        <a href="/watchlist" class="k-iconbtn k-link k-watch" aria-label="追蹤清單" title="追蹤清單"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"></path></svg></a>
+      </div>
+      <div class="k-guest">
+        <button type="button" class="k-link" data-signin aria-haspopup="dialog">登入</button>
+        <a href="/join" class="k-join">加入會員</a>
+      </div>
+      <div class="k-member" hidden>
+        <button type="button" class="k-acct" aria-expanded="false" aria-controls="k-acct" aria-label="我的帳號"><span class="k-acct__initial" aria-hidden="true"></span><span class="k-acct__name"></span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 6l4 4 4-4"></path></svg></button>
+        <section id="k-acct" class="k-menu" aria-label="我的帳號" hidden>
+          <header class="k-menu__head"><h2 tabindex="-1"></h2><span></span></header>
+          <ul>
+            <li><a href="/watchlist" class="k-link" data-watch-count>追蹤清單（0）</a></li>
+            <li><a href="/settings" class="k-link">通知設定</a></li>
+            <li><button type="button" class="k-link" data-signin aria-haspopup="dialog">切換會員</button></li>
+            <li><button type="button" class="k-link" data-signout>登出</button></li>
+          </ul>
         </section>
       </div>
-      <a href="#" class="k-iconbtn k-link k-watch" aria-label="追蹤清單" title="追蹤清單"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"></path></svg></a>
-      <button type="button" class="k-acct" aria-label="我的帳號"><span class="k-acct__initial" aria-hidden="true"></span><span class="k-acct__name"></span><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 6l4 4 4-4"></path></svg></button>
     </div>
   </header>
   <main id="main"></main>

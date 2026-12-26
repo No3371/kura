@@ -2,126 +2,171 @@ package web
 
 import (
 	"net/http"
-	"sort"
+	"slices"
 	"time"
 
+	"github.com/No3371/kura/internal/listing"
 	"github.com/No3371/kura/internal/radar"
 )
 
-// The demo member is the one signed-in visitor the design draws. Kura has no
-// users, so what she tracks — and so which events reach her — is picked here
-// from live listings, and every notification carries the same Item the
-// listing page shows. 降價 and 已找到新主人 are a price cut or sale the crawl
-// observed. 新上架 is the model's newest active listing in the radar's
-// 最新上架 order: the top of the latest scan that found any of its listings.
-// Rejected: canned sample notifications — a price cut or sale invented for a
-// real, active listing would contradict that listing's own page.
-
-// memberBrands are the brands the design's sample notifications track.
-var memberBrands = []string{"LOUIS VUITTON", "HERMES", "CHANEL"}
+// The personas are demonstrations: Kura has no accounts, so 登入 offers these
+// three made-up members. What each tracks is picked here from live listings to
+// suit her taste and budget, and her tracked-at times are backdated, so that a
+// visitor arrives to a list with some history behind it. Everything that
+// happened since comes from POST /api/watch, for a persona exactly as for a
+// real visitor: what the crawl recorded. Rejected: canned notifications — a
+// price cut or sale invented for a real listing would contradict that
+// listing's own page. With little data a list is shorter, or empty.
 
 const (
-	memberModels   = 2 // the design's 追蹤清單（4）: two models and two listings
-	memberListings = 2
+	personaModels   = 2 // the design's 追蹤清單（4）: two models and two listings
+	personaListings = 2
+	personaTracked  = 14 * 24 * time.Hour // how far back tracked-at is set
 )
 
-type memberEvent struct {
-	Type string     `json:"type"` // drop | new | gone
-	Key  string     `json:"key"`  // the watchlist entry it is about
-	At   time.Time  `json:"at"`
-	Item radar.Item `json:"item"`
+type persona struct {
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	Initial   string       `json:"initial"`
+	Blurb     string       `json:"blurb"`
+	Watchlist []watchEntry `json:"watchlist"`
+
+	brands []string
+	maxTWD int64 // 0 = no limit
 }
 
-type memberView struct {
-	Name      string        `json:"name"`
-	Initial   string        `json:"initial"`
-	Watchlist []string      `json:"watchlist"`
-	Events    []memberEvent `json:"events"`
+func personas() []persona {
+	var all []string
+	for _, b := range listing.Brands {
+		all = append(all, b.Name)
+	}
+	return []persona{
+		{ID: "lin", Name: "林小姐", Initial: "林", Blurb: "喜歡 LV、愛馬仕和香奈兒的經典款，在意價格合不合理。",
+			brands: []string{"LOUIS VUITTON", "HERMES", "CHANEL"}},
+		{ID: "wang", Name: "王小姐", Initial: "王", Blurb: "想找第一只精品包，預算 5 萬以內。",
+			brands: all, maxTWD: 50000},
+		{ID: "chen", Name: "陳太太", Initial: "陳", Blurb: "偏好 CELINE、LOEWE 和 GOYARD，預算 20 萬以內。",
+			brands: []string{"CELINE", "LOEWE", "GOYARD"}, maxTWD: 200000},
+	}
 }
 
-// modelKey is the model page's 追蹤 key (model.js trackKey); listing keys are
-// listing ids, so one watchlist holds both kinds.
-func modelKey(brand, group string) string { return "model:" + brand + "/" + group }
+func (p *persona) fits(it *radar.Item) bool {
+	return slices.Contains(p.brands, it.Brand) && (p.maxTWD == 0 || it.PriceTWD <= p.maxTWD)
+}
 
-func (s *Server) member(r *http.Request) (any, int, error) {
-	v := memberView{Name: "林小姐", Initial: "林", Watchlist: []string{}, Events: []memberEvent{}}
+func (s *Server) member(*http.Request) (any, int, error) {
+	base := s.now().Add(-personaTracked).Truncate(time.Second)
+	ps := personas()
+	for i := range ps {
+		p := &ps[i]
+		p.Watchlist = append([]watchEntry{}, s.personaModels(p, base)...)
+		p.Watchlist = append(p.Watchlist, s.personaListings(p, base)...)
+	}
+	return map[string]any{"personas": ps}, 0, nil
+}
 
-	// Models: per brand, the first of its most-listed models whose newest
-	// listing is a deal, so the 新上架 notification has a below-market figure
-	// to state, as the design's sample does.
-	var models int
-	for _, b := range memberBrands {
-		if models == memberModels {
-			break
-		}
+// personaModels picks models with something on sale the persona could buy:
+// one per brand before any brand's second, preferring models that have had a
+// notable change she could act on.
+func (s *Server) personaModels(p *persona, at time.Time) []watchEntry {
+	// Nothing was on record before crawling began.
+	if since := s.Radar.Overview().Since; at.Before(since) {
+		at = since
+	}
+	type pick struct {
+		key   string
+		moved bool // has an event since at, on a listing that fits
+	}
+	movedFirst := func(ps []pick) {
+		slices.SortStableFunc(ps, func(a, b pick) int {
+			switch {
+			case a.moved == b.moved:
+				return 0
+			case a.moved:
+				return -1
+			}
+			return 1
+		})
+	}
+	var firsts, rest []pick
+	for _, b := range p.brands {
+		var picks []pick
 		for _, m := range s.Radar.Models(b, 10) {
-			_, items, ok := s.Radar.Model(b, m.GroupKey)
-			if !ok {
+			_, items, _ := s.Radar.Model(b, m.GroupKey)
+			if !slices.ContainsFunc(items, func(it radar.Item) bool { return it.Status == "active" && p.fits(&it) }) {
 				continue
 			}
-			newest := s.Radar.NewestActive(items)
-			if newest == nil || !radar.IsDeal(newest) {
-				continue
-			}
-			key := modelKey(b, m.GroupKey)
-			v.Watchlist = append(v.Watchlist, key)
-			v.Events = append(v.Events, memberEvent{Type: "new", Key: key, At: newest.FirstSeen, Item: bare(*newest)})
-			models++
+			ms, _ := s.Radar.ModelSince(b, m.GroupKey, at)
+			picks = append(picks, pick{modelKey(b, m.GroupKey),
+				slices.ContainsFunc(ms.Events, func(ev radar.WatchEvent) bool { return p.fits(&ev.Item) })})
+		}
+		movedFirst(picks)
+		if len(picks) > 0 {
+			firsts, rest = append(firsts, picks[0]), append(rest, picks[1:]...)
+		}
+	}
+	movedFirst(firsts)
+	movedFirst(rest)
+	var out []watchEntry
+	for _, pk := range append(firsts, rest...) {
+		if len(out) == personaModels {
 			break
 		}
+		out = append(out, watchEntry{Key: pk.key, At: at})
 	}
-
-	// Listings: real price cuts and sales first, so 降價 and 已找到新主人
-	// appear whenever the crawl has observed one; then each brand's top deal.
-	var cands []string
-	for _, it := range s.Radar.Drops("", memberListings) {
-		cands = append(cands, it.ID)
-	}
-	for _, it := range s.Radar.Gone(memberListings) {
-		cands = append(cands, it.ID)
-	}
-	for _, b := range memberBrands {
-		top, _ := s.Radar.Search(radar.Filter{Brand: b, OnlyDeals: true, Limit: 1})
-		for _, it := range top {
-			cands = append(cands, it.ID)
-		}
-	}
-	seen := map[string]bool{}
-	var listings int
-	for _, id := range cands {
-		if listings == memberListings {
-			break
-		}
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		it, _, ok := s.Radar.Get(id)
-		if !ok {
-			continue
-		}
-		v.Watchlist = append(v.Watchlist, id)
-		listings++
-		switch {
-		case it.Status == "active" && it.Drop != nil:
-			v.Events = append(v.Events, memberEvent{Type: "drop", Key: id, At: it.Drop.At, Item: bare(it)})
-		case it.Status != "active" && it.GoneAt != nil:
-			v.Events = append(v.Events, memberEvent{Type: "gone", Key: id, At: *it.GoneAt, Item: bare(it)})
-		}
-	}
-
-	sort.SliceStable(v.Events, func(i, j int) bool {
-		if !v.Events[i].At.Equal(v.Events[j].At) {
-			return v.Events[i].At.After(v.Events[j].At)
-		}
-		return v.Events[i].Item.ID < v.Events[j].Item.ID
-	})
-	return v, 0, nil
+	return out
 }
 
-// bare drops the price history: the feed needs the listing's current figures,
-// and its page fetches the full history itself.
-func bare(it radar.Item) radar.Item {
-	it.History = nil
-	return it
+// personaListings picks one price cut and one sale the crawl recorded, latest
+// first, then more of either, then the brands' best deals. base moves to a day
+// before a cut or sale that is older than it, or the persona would have begun
+// tracking a listing after the very change she is there to show.
+func (s *Server) personaListings(p *persona, base time.Time) []watchEntry {
+	type pick struct {
+		it radar.Item
+		at time.Time // of the cut or sale; zero for a deal
+	}
+	var cuts, sales, picks []pick
+	for _, it := range s.Radar.Drops("", 0) {
+		if p.fits(&it) {
+			cuts = append(cuts, pick{it, it.Drop.At})
+		}
+	}
+	for _, it := range s.Radar.Gone(0) {
+		if p.fits(&it) {
+			sales = append(sales, pick{it, *it.GoneAt})
+		}
+	}
+	for i := range personaListings {
+		if i < len(cuts) {
+			picks = append(picks, cuts[i])
+		}
+		if i < len(sales) {
+			picks = append(picks, sales[i])
+		}
+	}
+	for _, b := range p.brands {
+		top, _ := s.Radar.Search(radar.Filter{Brand: b, MaxPriceTWD: p.maxTWD, OnlyDeals: true, Limit: personaListings})
+		for _, it := range top {
+			picks = append(picks, pick{it: it})
+		}
+	}
+	var out []watchEntry
+	for _, pk := range picks {
+		if len(out) == personaListings {
+			break
+		}
+		if slices.ContainsFunc(out, func(en watchEntry) bool { return en.Key == pk.it.ID }) {
+			continue
+		}
+		at := base
+		if !pk.at.IsZero() && !pk.at.After(at) {
+			at = pk.at.Add(-24 * time.Hour)
+		}
+		if at.Before(pk.it.FirstSeen) {
+			at = pk.it.FirstSeen
+		}
+		out = append(out, watchEntry{Key: pk.it.ID, At: at})
+	}
+	return out
 }

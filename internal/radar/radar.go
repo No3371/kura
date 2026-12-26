@@ -140,6 +140,9 @@ type Item struct {
 	watched bool
 	// scanAt: start of the crawl run that first saw the listing (see scanOf).
 	scanAt time.Time
+	// appeared: a new arrival, not part of its shop's initial catalogue (see
+	// markAppeared).
+	appeared bool
 	// trendable: the listing's shop and brand have the record a trend needs
 	// (see trendable).
 	trendable bool
@@ -264,6 +267,7 @@ func (e *Engine) build(rows []store.Row, onboarded map[store.Pair]time.Time, sca
 			}
 		}
 	}
+	markAppeared(items, rows, onboarded, scans)
 	// The window ends at the last observation, not at now, for the reason
 	// SoldStatsReady gives. Computed here, once per rebuild: Models runs
 	// stats for every group on each request.
@@ -519,7 +523,7 @@ func (e *Engine) Search(f Filter) (items []Item, total int) {
 // IsDeal reports whether a listing counts as below market: valued at least
 // DealMinPct under fair value, not low confidence, not flagged as an anomaly.
 // It is the 價格最美 predicate — Home's shelf and count, Browse's switch, the advisor's
-// only_deals and the demo member's tracked models all use it, so one change
+// only_deals and the 低於行情 notifications all use it, so one change
 // here moves them together. Overview's Deals count keeps its own 10% bar.
 func IsDeal(it *Item) bool {
 	return it.Fair != nil && it.Fair.DealPct >= DealMinPct && it.Fair.Confidence != "low" && !it.Fair.Anomaly
@@ -580,8 +584,8 @@ func scanOf(r *store.Row, scans map[store.Pair][]time.Time) time.Time {
 }
 
 // newer reports whether a comes before b in 最新上架 — what Kura's latest scans
-// found — used by sort=newest (Home's shelf, Browse, the advisor) and the demo
-// member's 新上架 pick. The crawl run that first saw a listing decides, latest
+// found — used by sort=newest (Home's shelf, Browse, the advisor) and to pick
+// which of a tracked model's new arrivals are notified. The crawl run that first saw a listing decides, latest
 // run first. Inside one run the shop's list order stands: an earlier
 // first_seen sits higher on the shop's list (BRAND OFF and ALLU page newest
 // first; GALLERY RARE reads its page 1 in the shop's own order). Within one
@@ -601,20 +605,6 @@ func (e *Engine) newer(a, b *Item) bool {
 	default:
 		return a.ID < b.ID
 	}
-}
-
-// NewestActive returns the newest active listing among items, in 最新上架
-// order, or nil if none is active. It points into items.
-func (e *Engine) NewestActive(items []Item) *Item {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	var n *Item
-	for i := range items {
-		if it := &items[i]; it.Status == "active" && (n == nil || e.newer(it, n)) {
-			n = it
-		}
-	}
-	return n
 }
 
 func (e *Engine) sortItems(xs []*Item, by string) {

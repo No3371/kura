@@ -43,9 +43,9 @@ export function ago(iso, now = new Date()) {
 }
 
 // api fetches JSON; a failed request throws an Error carrying the HTTP status,
-// so views can tell a missing record (404) from an outage.
-export async function api(path) {
-  const r = await fetch(path);
+// so views can tell a missing record (404) from an outage. init is fetch's.
+export async function api(path, init) {
+  const r = await fetch(path, init);
   const body = await r.json().catch(() => ({}));
   if (!r.ok) {
     const err = new Error(body.error || r.statusText);

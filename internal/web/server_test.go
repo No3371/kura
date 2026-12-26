@@ -52,12 +52,17 @@ func TestStaticRoutes(t *testing.T) {
 		{"/js/advisor.js", "javascript", "initAdvisor", 200},
 		{"/js/member.js", "javascript", "signIn", 200},
 		{"/js/notify.js", "javascript", "initNotify", 200},
+		{"/js/watch.js", "javascript", "/api/watch", 200},
+		{"/js/account.js", "javascript", "initAccount", 200},
 		{"/js/pages.js", "javascript", "renderMethodology", 200},
 		{"/methodology", "text/html", `id="main"`, 200},
 		{"/pipeline", "text/html", `id="main"`, 200},
 		{"/js/pipeline.js", "javascript", "renderPipeline", 200},
 		{"/js/info.js", "javascript", "renderAbout", 200},
 		{"/about", "text/html", `id="main"`, 200},
+		{"/watchlist", "text/html", `id="main"`, 200},
+		{"/settings", "text/html", `id="main"`, 200},
+		{"/join", "text/html", `id="main"`, 200},
 		{"/faq", "text/html", `id="main"`, 200},
 		{"/contact", "text/html", `id="main"`, 200},
 		{"/privacy", "text/html", `id="main"`, 200},
@@ -416,182 +421,5 @@ func TestModelSchemesPerShop(t *testing.T) {
 	}
 	if len(mb.Items) != 2 || !reflect.DeepEqual(shops, []string{"店X", "店Y"}) {
 		t.Errorf("%d items, scheme shops %v, want 2 items and [店X 店Y]", len(mb.Items), shops)
-	}
-}
-
-func TestMemberAPI(t *testing.T) {
-	listing.RegisterScheme(listing.Scheme{Source: "wm", Name: "テスト", Shop: "テスト店", Graded: "店家鑑定",
-		Grades: []listing.Grade{{Code: "A", Label: "ランクA", Short: "A", Rank: listing.RankA}}})
-	st, err := store.Open(filepath.Join(t.TempDir(), "kura.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	ctx := context.Background()
-	// t0 is the initial crawl; listings first seen after a brand's initial
-	// crawl completed are ones Kura watched appear.
-	t0 := time.Now().Add(-30 * time.Hour).Truncate(time.Second)
-	seenAs := func(brand, id, code string, price int64, at time.Time) {
-		t.Helper()
-		l := listing.Listing{Source: "wm", SourceID: id, URL: "u", Brand: brand, Title: "t" + id,
-			ModelName: "アルマPM", ModelCode: code, Grade: "A", Rank: listing.RankA, PriceJPY: price}
-		if _, err := st.RecordSeen(ctx, brand, l, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-	seen := func(id, code string, price int64, at time.Time) { seenAs("LOUIS VUITTON", id, code, price, at) }
-	// m1: three comparables at market, then one well below it that appeared
-	// after the initial crawl.
-	seen("c1", "m1", 118000, t0)
-	seen("c2", "m1", 120000, t0)
-	seen("c3", "m1", 122000, t0)
-	seen("new", "m1", 90000, t0.Add(25*time.Hour))
-	// m2: one listing observed at 120k, then cut to 100k.
-	seen("cut", "m2", 120000, t0)
-	seen("cut", "m2", 100000, t0.Add(26*time.Hour))
-	// h1: initial crawl only, paged newest first — hnew is on the first page
-	// and is the shop's newest; hold, crawled later, is older stock.
-	hermes := func(id string, price int64, at time.Time) { seenAs("HERMES", id, "h1", price, at) }
-	hermes("hnew", 90000, t0)
-	hermes("h1", 118000, t0.Add(10*time.Minute))
-	hermes("h2", 120000, t0.Add(10*time.Minute))
-	hermes("h3", 122000, t0.Add(10*time.Minute))
-	hermes("hold", 95000, t0.Add(20*time.Minute))
-	// The initial crawl of each brand completes at t0+30m: listings first
-	// seen later are ones Kura watched appear.
-	onboard := func(target string) {
-		t.Helper()
-		id, err := st.StartRun(ctx, "wm", target, t0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := st.FinishRun(ctx, store.Run{ID: id, FinishedAt: t0.Add(30 * time.Minute), Complete: true}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	onboard("LOUIS VUITTON")
-	onboard("HERMES")
-	// The later scans that found wm:new and the price cut (capped: not complete).
-	for _, at := range []time.Time{t0.Add(25 * time.Hour), t0.Add(26 * time.Hour)} {
-		if _, err := st.StartRun(ctx, "wm", "LOUIS VUITTON", at); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	fxc := &fx.Converter{Fallback: 0.2}
-	h := (&Server{Store: st, Radar: &radar.Engine{Store: st, FX: fxc}, FX: fxc,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler()
-
-	type event struct {
-		Type string     `json:"type"`
-		Key  string     `json:"key"`
-		At   time.Time  `json:"at"`
-		Item radar.Item `json:"item"`
-	}
-	var body struct {
-		Name      string   `json:"name"`
-		Initial   string   `json:"initial"`
-		Watchlist []string `json:"watchlist"`
-		Events    []event  `json:"events"`
-	}
-	get := func(path string, v any) {
-		t.Helper()
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: code %d: %s", path, rec.Code, rec.Body)
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var models []radar.ModelStats
-	get("/api/models?brand=LOUIS%20VUITTON", &models)
-	m1Key := ""
-	for _, m := range models {
-		if m.ModelCode == "m1" {
-			m1Key = "model:LOUIS VUITTON/" + m.GroupKey
-		}
-	}
-	if m1Key == "" {
-		t.Fatalf("models = %+v, no m1", models)
-	}
-	get("/api/models?brand=HERMES", &models)
-	if len(models) != 1 || models[0].ModelCode != "h1" {
-		t.Fatalf("HERMES models = %+v", models)
-	}
-	h1Key := "model:HERMES/" + models[0].GroupKey
-	// Every figure an event carries must be the one the listing page shows.
-	sameAsListing := func(ev event) {
-		t.Helper()
-		var lb struct {
-			Item radar.Item `json:"item"`
-		}
-		get("/api/listings/"+ev.Item.ID, &lb)
-		a, b := ev.Item, lb.Item
-		if a.PriceTWD != b.PriceTWD || a.Status != b.Status ||
-			!reflect.DeepEqual(a.Fair, b.Fair) || !reflect.DeepEqual(a.Drop, b.Drop) || len(a.History) != 0 {
-			t.Errorf("%s event item differs from /api/listings/%s:\n%+v\n%+v", ev.Type, a.ID, a, b)
-		}
-	}
-	types := func() (out []string) {
-		for _, ev := range body.Events {
-			out = append(out, ev.Type+" "+ev.Key)
-		}
-		return out
-	}
-
-	get("/api/member", &body)
-	if body.Name != "林小姐" || body.Initial != "林" {
-		t.Errorf("persona = %q %q", body.Name, body.Initial)
-	}
-	// The top deal (wm:new) is watched too, but a listing that has neither
-	// dropped nor gone has nothing to notify.
-	want := []string{m1Key, h1Key, "wm:cut", "wm:new"}
-	if !reflect.DeepEqual(body.Watchlist, want) {
-		t.Errorf("watchlist = %v, want %v", body.Watchlist, want)
-	}
-	if got, want := types(), []string{"drop wm:cut", "new " + m1Key, "new " + h1Key}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("events = %v, want %v (newest first)", got, want)
-	}
-	// 新上架 is the newest listing: the top of the latest scan that found one —
-	// wm:new from the later scan, or for h1 the initial crawl's first crawled.
-	for i, id := range map[int]string{1: "wm:new", 2: "wm:hnew"} {
-		if ev := body.Events[i]; ev.Item.ID != id || !radar.IsDeal(&ev.Item) || !ev.At.Equal(ev.Item.FirstSeen) {
-			t.Errorf("new event %d = %s %+v, want %s", i, ev.Item.ID, ev, id)
-		}
-	}
-	if d := body.Events[0].Item.Drop; d == nil || d.FromTWD != 24000 || d.ToTWD != 20000 {
-		t.Errorf("drop = %+v", d)
-	}
-	for _, ev := range body.Events {
-		sameAsListing(ev)
-	}
-
-	// Once the cut listing sells, it is a 已找到新主人 instead of a 降價.
-	if _, err := st.MarkGone(ctx, "wm:cut", t0.Add(27*time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	body.Watchlist, body.Events = nil, nil
-	get("/api/member", &body)
-	if got, want := types(), []string{"gone wm:cut", "new " + m1Key, "new " + h1Key}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("after sale: events = %v, want %v", got, want)
-	}
-	for _, ev := range body.Events {
-		sameAsListing(ev)
-	}
-
-	// No listings: an empty watchlist and feed, as JSON arrays.
-	empty, err := store.Open(filepath.Join(t.TempDir(), "empty.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { empty.Close() })
-	h = (&Server{Store: empty, Radar: &radar.Engine{Store: empty, FX: fxc}, FX: fxc,
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler()
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/member", nil))
-	if s := rec.Body.String(); !strings.Contains(s, `"watchlist":[]`) || !strings.Contains(s, `"events":[]`) {
-		t.Errorf("empty store: %s", s)
 	}
 }

@@ -274,17 +274,9 @@ func TestNewestOrder(t *testing.T) {
 	if want := []string{"t:w2", "t:w1", "t:i1", "t:i1b", "t:i2"}; !slices.Equal(ids(got), want) {
 		t.Errorf("newest = %v, want %v", ids(got), want)
 	}
-	_, items, _ := e.Model("LOUIS VUITTON", "M40156")
-	if n := e.NewestActive(items); n == nil || n.ID != "t:w2" {
-		t.Errorf("NewestActive = %+v, want t:w2 (gone t:w3 skipped)", n)
-	}
 
 	// First-sweep data only: the shop's newest is the first crawled.
 	e = engine(initial...)
-	_, items, _ = e.Model("LOUIS VUITTON", "M40156")
-	if n := e.NewestActive(items); n == nil || n.ID != "t:i1" {
-		t.Errorf("first sweep NewestActive = %+v, want t:i1", n)
-	}
 	if got, _ := e.Search(Filter{Sort: "newest", Limit: 1}); len(got) != 1 || got[0].ID != "t:i1" {
 		t.Errorf("first sweep newest = %v, want [t:i1]", ids(got))
 	}

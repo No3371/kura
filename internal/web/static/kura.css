@@ -1,4 +1,4 @@
-/* Kura 蔵 — tokens, base, shell, member header, listing card, home, listing detail, model page, browse, advisor.
+/* Kura 蔵 — tokens, base, shell, member header, watchlist and settings, listing card, home, listing detail, model page, browse, advisor.
    Token values are docs/design-handoff/kura-tokens.css unchanged, plus
    --k-chart-mark and --k-mat-note. Theme selectors also match [data-theme] on any element so a
    sub-tree (the card-state page, artboard checks) can force a theme. */
@@ -124,17 +124,19 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-logo { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--k-ink); }
 .k-seal { width: 36px; height: 36px; background: var(--k-accent); color: var(--k-on-accent); display: flex; align-items: center; justify-content: center; font-family: var(--k-font-ja); font-size: 22px; border-radius: 3px; box-shadow: inset 0 0 0 2px var(--k-accent), inset 0 0 0 3px var(--k-on-accent); }
 .k-wordmark { font-family: var(--k-font-num); font-size: 26px; line-height: 1; letter-spacing: .06em; }
-.k-search { flex: 1 1 280px; max-width: 440px; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border: 1px solid var(--k-rule-strong); border-radius: 999px; background: var(--k-surface); color: var(--k-ink-3); box-sizing: border-box; }
+.k-search { flex: 1 1 200px; min-width: 0; max-width: 440px; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border: 1px solid var(--k-rule-strong); border-radius: 999px; background: var(--k-surface); color: var(--k-ink-3); box-sizing: border-box; }
 .k-search label { flex: 1 1 auto; align-self: stretch; display: flex; } /* full pill height: ≥24px target */
 .k-search input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; font: inherit; font-size: 14px; color: var(--k-ink); outline-offset: 4px; }
 .k-search input::placeholder { color: var(--k-ink-3); }
 .k-search-icon { display: none; margin-left: auto; width: 40px; height: 40px; align-items: center; justify-content: center; color: var(--k-ink-2); }
 .k-guest { display: flex; align-items: center; gap: 4px; }
-.k-guest .k-link { display: inline-flex; align-items: center; height: 40px; padding: 0 12px; font-size: 14px; color: var(--k-ink); text-decoration: none; white-space: nowrap; }
+.k-guest .k-link { display: inline-flex; align-items: center; height: 40px; padding: 0 12px; font: inherit; font-size: 14px; color: var(--k-ink); background: transparent; border: 0; text-decoration: none; white-space: nowrap; cursor: pointer; }
 .k-join { display: inline-flex; align-items: center; height: 40px; padding: 0 16px; font-size: 14px; color: var(--k-on-accent); background: var(--k-accent); text-decoration: none; border-radius: 2px; white-space: nowrap; }
 
-/* Member header + 通知 (markup in index.html, behaviour in notify.js) */
-.k-member { display: flex; align-items: center; gap: 8px; }
+/* Member header: bell + heart, 登入 or the account menu, the sign-in picker
+   (markup in index.html, behaviour in notify.js and account.js) */
+.k-user, .k-tools { display: flex; align-items: center; gap: 8px; }
+.k-member { position: relative; }
 .k-notif { position: relative; }
 .k-iconbtn { position: relative; width: 40px; height: 40px; padding: 0; display: flex; align-items: center; justify-content: center; color: var(--k-ink-2); background: transparent; border: 0; border-radius: 50%; cursor: pointer; }
 .k-bell[aria-expanded="true"] { background: var(--k-paper-sunk); }
@@ -167,6 +169,35 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-notif__foot a { color: var(--k-ink-2); text-decoration: none; min-height: 24px; display: inline-flex; align-items: center; }
 .k-acct { height: 40px; padding: 0 10px 0 4px; display: flex; align-items: center; gap: 8px; font: inherit; font-size: 14px; color: var(--k-ink); background: transparent; border: 1px solid var(--k-rule-strong); border-radius: 999px; cursor: pointer; white-space: nowrap; }
 .k-acct__initial { width: 30px; height: 30px; box-sizing: border-box; border-radius: 50%; background: var(--k-paper-sunk); border: 1px solid var(--k-brass); display: flex; align-items: center; justify-content: center; font-family: var(--k-font-display); font-size: 14px; }
+.k-acct__name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+.k-menu { position: absolute; right: 0; top: calc(100% + 10px); width: 220px; z-index: 40; background: var(--k-surface); border: 1px solid var(--k-rule-strong); border-radius: var(--k-radius-2); box-shadow: var(--k-shadow); }
+.k-menu__head { display: flex; flex-direction: column; gap: 2px; padding: 14px 18px 12px; border-bottom: 1px solid var(--k-rule); font-size: 12px; color: var(--k-ink-3); }
+.k-menu__head h2 { margin: 0; font-family: var(--k-font-display); font-weight: 400; font-size: 17px; color: var(--k-ink); overflow-wrap: anywhere; }
+.k-menu__head h2:focus { outline: none; }
+.k-menu ul { list-style: none; margin: 0; padding: 6px 0; }
+.k-menu li > * { display: flex; align-items: center; width: 100%; min-height: 40px; box-sizing: border-box; padding: 0 18px; font: inherit; font-size: 14px; color: var(--k-ink); background: transparent; border: 0; text-align: left; text-decoration: none; cursor: pointer; }
+.k-signin { width: min(520px, 100vw - 32px); max-height: calc(100dvh - 32px); box-sizing: border-box; padding: 0; background: var(--k-surface); color: var(--k-ink); border: 1px solid var(--k-rule-strong); border-radius: var(--k-radius-2); box-shadow: var(--k-shadow); font-size: 14px; line-height: 1.7; }
+/* The same veils as the advisor's panel, for the same reason. */
+.k-signin::backdrop { background: rgba(30,25,21,.18); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .k-signin::backdrop { background: color-mix(in srgb, var(--k-paper-sunk) 60%, transparent); }
+}
+[data-theme="dark"] .k-signin::backdrop { background: color-mix(in srgb, var(--k-paper-sunk) 60%, transparent); }
+.k-signin__in { padding: 18px 22px 20px; }
+.k-signin__head { display: flex; justify-content: space-between; align-items: center; margin-right: -8px; }
+.k-signin__head h2 { margin: 0; font-family: var(--k-font-display); font-weight: 400; font-size: 22px; }
+.k-signin__head h2:focus { outline: none; }
+.k-signin p { margin: 8px 0 12px; color: var(--k-ink-2); }
+.k-signin p a { color: var(--k-ink); display: inline-flex; min-height: 24px; align-items: center; }
+.k-signin__list { list-style: none; margin: 0 0 12px; padding: 0; border-top: 1px solid var(--k-rule); }
+.k-signin__list:empty { display: none; }
+.k-signin__list > li { border-bottom: 1px solid var(--k-rule); }
+.k-signin__row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 14px; align-items: center; width: 100%; padding: 12px 6px; font: inherit; color: var(--k-ink); background: transparent; border: 0; text-align: left; cursor: pointer; }
+.k-signin__row:hover { background: var(--k-paper-sunk); }
+.k-signin__who { display: flex; flex-direction: column; min-width: 0; font-size: 13px; line-height: 1.6; color: var(--k-ink-2); overflow-wrap: anywhere; }
+.k-signin__who strong { font-size: 15px; font-weight: 500; color: var(--k-ink); }
+.k-signin__n { display: flex; flex-direction: column; align-items: flex-end; font-size: 12px; color: var(--k-ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.k-signin__on { font-weight: 700; color: var(--k-accent-ink); }
 
 /* Footer */
 .k-footer { margin-top: 72px; background: var(--k-paper-sunk); border-top: 1px solid var(--k-brass); }
@@ -309,6 +340,48 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-mpager a, .k-mpager .is-off { min-height: 44px; padding: 0 16px; display: inline-flex; align-items: center; }
 .k-mpager a { color: var(--k-ink); text-decoration: none; border: 1px solid var(--k-rule-strong); border-radius: var(--k-radius-1); box-sizing: border-box; }
 .k-mpager .is-off { color: var(--k-ink-3); }
+
+/* 追蹤清單 (watchlist.js; mats, brand and headings are .k-want's and .k-browse__head's) */
+.k-wl { padding-bottom: 24px; }
+.k-wl .k-browse__head { padding-bottom: 8px; }
+.k-wl__whose { margin: 0 0 32px; font-size: 14px; line-height: 1.7; color: var(--k-ink-2); }
+.k-wl .k-empty p + p { margin-top: 12px; }
+.k-wl .k-empty a { color: var(--k-ink-2); display: inline-flex; min-height: 24px; align-items: center; }
+/* Sticky: the row un-tracked may be far down the list, and its 復原 with it. */
+.k-wl__undo { position: sticky; top: 8px; z-index: 5; }
+.k-wl__undo:not(:empty) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; margin-top: 16px; padding: 8px 16px; font-size: 14px; background: var(--k-surface); border: 1px solid var(--k-rule-strong); border-radius: var(--k-radius-1); box-shadow: var(--k-shadow); }
+.k-wl__undo button, .k-wl__un { font: inherit; font-size: 14px; min-height: 32px; padding: 0 4px; color: var(--k-ink-2); background: transparent; border: 0; cursor: pointer; }
+.k-wl__undo button { color: var(--k-accent-ink); }
+.k-wl__list { list-style: none; margin: 0; padding: 0; }
+.k-wl__row { display: grid; grid-template-columns: 88px minmax(0, 1fr) minmax(0, 240px) auto; align-items: center; gap: 4px 24px; padding: 18px 0; border-bottom: 1px solid var(--k-rule); }
+.k-wl__row:first-child { padding-top: 4px; }
+.k-wl__row.is-sold .k-want__mat { opacity: .6; }
+.k-wl__id { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.k-wl__model { font-family: var(--k-font-ja); font-size: 19px; font-weight: 600; line-height: 1.35; color: var(--k-ink); text-decoration: none; overflow-wrap: anywhere; }
+.k-wl__sub { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 13px; color: var(--k-ink-2); }
+.k-wl__line { margin: 2px 0 0; font-size: 13px; line-height: 1.6; color: var(--k-ink-2); font-variant-numeric: tabular-nums; }
+.k-wl__price { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; font-size: 13px; color: var(--k-ink-2); text-align: right; font-variant-numeric: tabular-nums; }
+.k-wl__price .k-price { font-size: 20px; color: var(--k-ink); }
+.k-wl__price .k-badge { font-size: 12px; }
+.k-wl__last { color: var(--k-ink-3); }
+.k-wl__last .k-price { color: var(--k-ink-3); }
+
+/* 通知設定 and 加入會員 (profile.js), on 行情怎麼算's page (.k-method) */
+.k-set__list { margin: 0 0 12px; padding: 0; border: 0; max-width: 40em; }
+.k-set__list legend { padding: 0 0 10px; font-size: 16px; font-weight: 600; }
+.k-set__list .k-switch { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--k-rule); cursor: pointer; }
+.k-set__list .k-switch:last-child { border-bottom: 1px solid var(--k-rule); }
+.k-set__list .k-switch > span { display: flex; flex-direction: column; font-size: 14px; line-height: 1.6; color: var(--k-ink-2); }
+.k-set__list strong { font-size: 16px; font-weight: 500; color: var(--k-ink); }
+.k-set .k-set__live { min-height: 1.85em; margin: 0; font-size: 14px; color: var(--k-ink-2); }
+.k-set__confirm p:focus { outline: none; }
+.k-pbtn { min-height: 44px; padding: 0 20px; font: inherit; font-size: 14px; color: var(--k-ink); background: transparent; border: 1px solid var(--k-ink-2); border-radius: var(--k-radius-1); cursor: pointer; }
+.k-pbtn--fill { color: var(--k-on-accent); background: var(--k-accent); border-color: var(--k-accent); }
+.k-join-page a:not(.k-crumb a) { color: var(--k-ink-2); }
+.k-joinf { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 320px; }
+.k-joinf label { font-size: 14px; font-weight: 500; }
+.k-joinf .k-field { height: 44px; font-size: 16px; }
+.k-method .k-joinf__err { margin: 0; min-height: 1.85em; font-size: 14px; color: var(--k-accent-ink); }
 
 /* Listing card (stack layout; --row for list views) */
 /* position: relative keeps the card's visually-hidden (absolute) text inside
@@ -730,6 +803,9 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   .k-header { flex-wrap: nowrap; gap: 4px; padding: 14px 0 0; }
   .k-search, .k-join { display: none; }
   .k-search-icon { display: flex; }
+  .k-acct__name { display: none; }
+  /* A member finds 追蹤清單 in the account menu; a guest has no other link. */
+  .k-tools:not(.is-guest) .k-watch { display: none; }
   /* Opened from the icon (search.js): the field takes a row of its own under
      the header's. 16px in fields: below that iOS zooms the page on focus. */
   .k-header.is-searching { flex-wrap: wrap; }
@@ -738,11 +814,12 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   .is-searching .k-search:has(input:focus-visible) { outline: 2px solid var(--k-focus); outline-offset: 2px; border-radius: 999px; }
   .is-searching .k-search input { outline: none; }
   .is-searching .k-search input, .k-bf--narrow .k-field, .k-models__form .k-field { font-size: 16px; }
-  .k-watch, .k-acct__name { display: none; }
   /* Canvas NotificationsMobile: a sheet under the header. The max-height is a
      guard the canvas does not draw — without it a short or landscape screen
      would cut off the footer links with no way to scroll to them. */
   .k-notif__panel { position: fixed; left: 8px; right: 8px; top: 64px; width: auto; max-height: calc(100dvh - 72px); overflow-y: auto; }
+  .k-menu { position: fixed; left: 8px; right: 8px; top: 64px; width: auto; max-height: calc(100dvh - 72px); overflow-y: auto; }
+  .k-menu li > * { min-height: 44px; }
   .k-sec h2 { font-size: 24px; }
   .k-sec--first { padding: 24px 0 40px; }
   .k-sec--ruled { padding: 0 0 40px; }
@@ -777,6 +854,13 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   .k-want__heat { grid-column: 3; grid-row: 2; font-size: 15px; }
   .k-want__facts { grid-column: 3; grid-row: 3; align-items: flex-start; text-align: left; }
   .k-want__price { font-size: 18px; }
+  .k-wl__row { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 8px 14px; align-items: start; }
+  .k-wl__row .k-want__mat { grid-row: 1 / span 2; }
+  .k-wl__id { grid-column: 2 / -1; }
+  .k-wl__price { grid-column: 2; align-items: flex-start; text-align: left; }
+  .k-wl__un { grid-column: 3; align-self: end; }
+  .k-wl__model { font-size: 17px; line-height: 24px; }
+  .k-wl .k-empty h1 { font-size: 28px; }
   .k-models__form { flex-wrap: nowrap; padding-bottom: 16px; }
   .k-models__form label { flex: 1 1 0; width: auto; min-width: 0; }
   .k-models__form .k-field { height: 44px; }
