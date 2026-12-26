@@ -132,6 +132,25 @@ type ErrInvalidInput struct{ msg string }
 
 func (e ErrInvalidInput) Error() string { return e.msg }
 
+// trendView is a model's asking-price trend as the advisor may state it: the
+// model page's own computation (radar.Trend), with a figure only for a clear
+// rise or fall. For any other state the figure is left out rather than sent as
+// 0, which would read as "prices held".
+type trendView struct {
+	WindowDays int      `json:"window_days"`
+	State      string   `json:"state"`
+	ChangePct  *float64 `json:"change_pct,omitempty"`
+	Listings   int      `json:"compared_listings,omitempty"`
+}
+
+func toTrend(tr radar.Trend) trendView {
+	v := trendView{WindowDays: int(radar.TrendWindow / (24 * time.Hour)), State: tr.State, Listings: tr.Listings}
+	if tr.State == "up" || tr.State == "down" {
+		v.ChangePct = round2(tr.Pct)
+	}
+	return v
+}
+
 // soldUnknown marks results whose sold-derived figures (sold count,
 // sell-through, days to sell) are withheld because crawl history is shorter
 // than radar.MinSoldHistory. Sending them as 0 would read as "never sells",
@@ -266,8 +285,9 @@ func (t *Tools) modelStats(in modelInput) (ToolResult, error) {
 	}
 	res := map[string]any{
 		"brand": stats.Brand, "model": stats.ModelName, "model_code": stats.ModelCode, "group_key": stats.GroupKey,
-		"active_listings": stats.Active,
-		"median_twd":      t.FX.TWD(stats.MedianJPY), "by_condition_grade": grades, "cheapest_active": cheapest, "fx": t.fxNote(),
+		"active_listings":    stats.Active,
+		"asking_price_trend": toTrend(stats.Trend),
+		"median_twd":         t.FX.TWD(stats.MedianJPY), "by_condition_grade": grades, "cheapest_active": cheapest, "fx": t.fxNote(),
 	}
 	summary := fmt.Sprintf("%s：在售 %d 件", stats.ModelName, stats.Active)
 	if t.Radar.SoldStatsReady() {

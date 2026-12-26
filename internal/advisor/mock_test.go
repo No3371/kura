@@ -98,6 +98,33 @@ func TestParseMock(t *testing.T) {
 		{"brandoff:1003 有沒有類似的", mockQuery{ID: "brandoff:1003", Similar: true}},
 		{"https://kura.example/listing/brandoff%3A1003?x=1 合理嗎", mockQuery{ID: "brandoff:1003", Price: true}},
 		{"budget:5000", mockQuery{Max: 5000}},
+
+		// What follows an amount can turn it round.
+		{"超過 5 萬的不要", mockQuery{Max: 50000}},
+		{"5萬以上不考慮", mockQuery{Max: 50000}},
+		{"3萬以下的不要", mockQuery{Min: 30000}},
+		{"5萬以內不要太舊", mockQuery{Max: 50000}},
+
+		// Several listings, and what they are asked for.
+		{"第一件跟第二件哪個比較好", mockQuery{Nth: 1, Nths: []int{1, 2}, Compare: true}},
+		{"第一跟第三件比較", mockQuery{Nth: 1, Nths: []int{1, 3}, Compare: true}},
+		{"第二件和最後一件差在哪", mockQuery{Nth: 2, Nths: []int{2, -1}, Compare: true}},
+		{"前兩件哪個好", mockQuery{Nth: 1, Nths: []int{1, 2}, Compare: true}},
+		{"第一件比較好嗎", mockQuery{Nth: 1, Compare: true}},
+		{"成色比較好的", mockQuery{Better: true}},
+		{"哪個牌子保值", mockQuery{Price: true}},
+		{"brandoff:1 和 brandoff:2 哪個好", mockQuery{ID: "brandoff:1", IDs: []string{"brandoff:1", "brandoff:2"}, Compare: true}},
+
+		// Brands, and what Kura does not record.
+		{"有哪些品牌", mockQuery{WhichBrands: true}},
+		{"你們有什麼牌子？", mockQuery{WhichBrands: true}},
+		{"什麼牌子都可以", mockQuery{AnyBrand: true}},
+		{"LV 的錢包", mockQuery{Brand: lv, NotBags: []string{"錢包"}}},
+		{"Coach 托特包", mockQuery{Category: "tote", NotBrands: []string{"COACH"}}},
+		{"放得下長夾的 Chanel", mockQuery{Brand: ch}},
+		{"不要錢包", mockQuery{}},
+		{"多少錢包含運費", mockQuery{Price: true, Logistics: true}},
+		{"Neverfull 最近漲還是跌", mockQuery{Brand: lv, Keywords: []string{"ネヴァーフル"}, Price: true}},
 	} {
 		if got := parseMock(c.msg, known); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s\n got %+v\nwant %+v", c.msg, got, c.want)
@@ -132,6 +159,15 @@ func TestMockIntent(t *testing.T) {
 		{"有什麼推薦的", askFind, askFind},
 		{"黑色的", askUnclear, askUnclear},
 		{"今天天氣如何", askUnclear, askUnclear},
+		{"第一件跟第二件哪個比較好", askCompare, askCompare},
+		{"哪一件比較好", askUnclear, askCompare},
+		{"成色比較好的", askFind, askAdjust},
+		{"brandoff:1 和 brandoff:2 哪個好", askCompare, askCompare},
+		{"有哪些品牌", askBrands, askBrands},
+		{"有錢包嗎", askUntracked, askUntracked},
+		{"Coach 的包", askUntracked, askUntracked},
+		{"LV 或 Coach 的托特包", askFind, askFind},
+		{"錢包多少錢", askUntracked, askUntracked},
 	} {
 		q := parseMock(c.msg, func(string) bool { return false })
 		if got := q.intent(mockMemo{}, false); got != c.fresh {
@@ -411,7 +447,7 @@ func TestMockAnswersTheRest(t *testing.T) {
 // the server down: no message may cause one.
 func FuzzMockChat(f *testing.F) {
 	for _, s := range []string{"第零件", "最後一個", "一二三四五六七八九十百萬", "99999999999999999999萬日圓以上", "/listing/%zz /listing/%00",
-		"brandoff:", "８，，，０萬5千", "İ ﷺ バッグ 5萬～", "更便宜 更貴 還有嗎 成色更好"} {
+		"brandoff:", "前九件哪個好 第零跟第九九件", "8 錢包", "８，，，０萬5千", "İ ﷺ バッグ 5萬～", "更便宜 更貴 還有嗎 成色更好"} {
 		f.Add(s)
 	}
 	tools := mockShop(f)
@@ -430,7 +466,7 @@ func TestMockSuggestionsParse(t *testing.T) {
 	m := &Mock{Tools: mockShop(t)}
 	for i, msg := range []string{
 		"預算 8 萬，通勤可放 A4 的 LV 托特包", "哪些愛馬仕包明顯低於行情？", "香奈兒菱格紋鏈條包的行情", "5 萬以內的入門經典款",
-		"brandoff:300 如何", "和 brandoff:100 類似的", "Neverfull 多少錢", "LV 行情", "Goyard 行情", "你好", "???", "第九件", "全新的 Celine",
+		"brandoff:300 如何", "和 brandoff:100 類似的", "brandoff:100 和 grare:120 哪個好", "有哪些品牌", "LV 的錢包", "Coach 的包", "Neverfull 多少錢", "LV 行情", "Goyard 行情", "你好", "???", "第九件", "全新的 Celine",
 	} {
 		a := askMock(t, m, fmt.Sprint("seed", i), msg)
 		for j, p := range a.prompts {
@@ -469,4 +505,100 @@ func TestCJKNumber(t *testing.T) {
 	if comma(1234567) != "1,234,567" || comma(999) != "999" {
 		t.Errorf("comma: %s, %s", comma(1234567), comma(999))
 	}
+}
+
+func TestMockCompare(t *testing.T) {
+	m := &Mock{Tools: mockShop(t)}
+	a := askMock(t, m, "new", "第一件跟第二件哪個比較好")
+	wantIn(t, "nothing listed yet", a.text, "還沒有列過商品")
+
+	askMock(t, m, "s", "Neverfull 由低到高，最便宜的") // 190 (anomalous), 112, 110, 111
+	a = askMock(t, m, "s", "第二件跟第三件哪個比較好")
+	if len(a.calls) != 2 || !slices.Equal(a.ids, []string{"brandoff:112", "brandoff:110"}) {
+		t.Fatalf("calls %v, listings %v", a.calls, a.ids)
+	}
+	wantIn(t, "pair", a.text, "**第二件** [[brandoff:112]] BRAND OFF ランクB，NT$30,000", "**第三件** [[brandoff:110]]",
+		"**售價**：第二件較低。", "等級相同", "第二件等級不輸，售價較低，可以先看。")
+
+	a = askMock(t, m, "s", "第一件和第二件比一比")
+	wantIn(t, "anomaly", a.text, "**成色**：第一件的店家等級較高", "第一件沒有可靠的估計，這一項不比", "第一件雖然便宜，但價格異常低")
+
+	a = askMock(t, m, "s", "哪一件最好") // the whole list
+	wantIn(t, "all shown", a.text, "**第四件**", "**售價**：第一件最低。")
+	wantIn(t, "past the end", askMock(t, m, "s", "第一件跟第九件哪個好").text, "剛才只列了 4 件")
+
+	askMock(t, m, "s", "第三件詳細說明")
+	a = askMock(t, m, "s", "這件跟第二件哪個好")
+	wantIn(t, "this one", a.text, "**這件** [[brandoff:110]]", "**第二件** [[brandoff:112]]")
+
+	// Two shops' grades are not on one ladder; a sold one is no choice.
+	a = askMock(t, m, "x", "brandoff:100 和 grare:120 哪個好")
+	wantIn(t, "two shops", a.text, "標準不同，不能直接比", "想省預算，可以先看第一件。")
+	a = askMock(t, m, "x", "第二件詳細說明")
+	wantIn(t, "pasted ids become the list", a.calls[0], "grare:120")
+	a = askMock(t, m, "y", "brandoff:100 和 brandoff:900 哪個好")
+	wantIn(t, "sold", a.text, "已找到新主人，最後售價", "還在售的只有第一件。")
+	a = askMock(t, m, "z", "brandoff:100 和 brandoff:200 哪個好")
+	wantIn(t, "two models", a.text, "兩件是不同型號")
+}
+
+func TestComparePointsSamePercent(t *testing.T) {
+	at := func(pct float64) radar.Item {
+		return radar.Item{Fair: &radar.Valuation{DealPct: pct, Confidence: "high"}}
+	}
+	points := func(a, b float64) string {
+		return strings.Join(comparePoints([]compared{{label: "第一件", it: at(a)}, {label: "第二件", it: at(b)}}), "\n")
+	}
+	wantIn(t, "both print 49%", points(0.493, 0.491), "**和行情比**：差不多。")
+	wantIn(t, "a point apart", points(0.493, 0.483), "**和行情比**：第一件較低。")
+}
+
+func TestMockBrandsAndUntracked(t *testing.T) {
+	m := &Mock{Tools: mockShop(t)}
+	a := askMock(t, m, "s", "有哪些品牌")
+	wantIn(t, "brands", a.text, "目前有 3 個品牌的商品在售，共 15 件", "- 路易威登 LOUIS VUITTON：11 件\n- 愛馬仕 HERMES：3 件\n- 思琳 CELINE：1 件")
+	if strings.Contains(a.text, "GUCCI") {
+		t.Errorf("a brand with nothing in sale is listed:\n%s", a.text)
+	}
+	a = askMock(t, m, "s", "托特包有哪些品牌")
+	wantIn(t, "brands of a type", a.text, "沒有套用「托特包」")
+
+	a = askMock(t, m, "u", "LV 的錢包")
+	wantIn(t, "wallet", a.text, "Kura 只收錄包，沒有錢包的資料。", "想找 LOUIS VUITTON 的包")
+	if len(a.ids) != 0 || len(a.calls) != 0 {
+		t.Errorf("bags offered as wallets: %v %v", a.calls, a.ids)
+	}
+	a = askMock(t, m, "u", "Coach 托特包")
+	wantIn(t, "untracked brand", a.text, "Kura 沒有追蹤 COACH。", "目前有 3 個品牌")
+	a = askMock(t, m, "u", "LV 或 Coach 的托特包")
+	wantIn(t, "one of two", a.text, "Kura 沒有追蹤 COACH。\n\n條件：LOUIS VUITTON、托特包")
+
+	for _, x := range mockNotBrands {
+		if b, ok := listing.BrandByName(x.v); ok {
+			t.Errorf("%s is in listing.Brands: Kura can track it", b.Name)
+		}
+	}
+}
+
+func TestTrendZH(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	for _, c := range []struct {
+		v    trendView
+		want string
+	}{
+		{trendView{30, "up", f(0.08), 23}, "近 30 天開價漲 8%（同店同等級，比較 23 件；開價不是成交價）。"},
+		{trendView{30, "down", f(-0.12), 23}, "近 30 天開價跌 12%（同店同等級，比較 23 件；開價不是成交價）。"},
+		{trendView{30, "flat", nil, 23}, "近 30 天開價沒有明顯變化（同店同等級，比較 23 件；開價不是成交價）。"},
+		{trendView{30, "short_history", nil, 0}, "近 30 天開價：資料不足，需要滿 30 天的完整記錄。"},
+		{trendView{30, "few_listings", nil, 0}, "近 30 天開價：資料不足，可比較的商品不夠多。"},
+		{trendView{30, "no_code", nil, 0}, "近 30 天開價：資料不足，沒有型號編號，無法確定是同一款。"},
+		{trendView{30, "", nil, 0}, "近 30 天開價：資料不足。"},
+	} {
+		if got := trendZH(c.v); got != c.want {
+			t.Errorf("%+v = %s, want %s", c.v, got, c.want)
+		}
+	}
+	// The mock shop has no complete sweep, so its trend has no figure.
+	a := askMock(t, &Mock{Tools: mockShop(t)}, "s", "Neverfull 最近漲還是跌")
+	wantIn(t, "price reply", a.text, "近 30 天開價：資料不足，需要滿 30 天的完整記錄。")
 }

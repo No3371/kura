@@ -27,8 +27,12 @@ type mockQuery struct {
 	Sort        string
 	ID          string   // a listing id or pasted /listing/ link
 	Nth         int      // 第 N 件 of the last list; -1 = the last one
+	IDs         []string // every id, when a message names more than one
+	Nths        []int    // every 第 N 件, likewise
 	Unjudged    []string // conditions named that no rule here can check
 	Excluded    bool     // 「不要 LV」: read, but no tool can leave a brand out
+	NotBags     []string // things asked for that Kura does not list: 錢包
+	NotBrands   []string // brands it does not track: COACH
 
 	// What is asked, in words; intent weighs them.
 	AnyBrand, AnyPrice, AnyRank        bool // 其他牌子 | 不限預算 | 成色不限
@@ -36,6 +40,7 @@ type mockQuery struct {
 	Cheaper, Dearer, Better, More      bool
 	Price, Authentic, Logistics, Owned bool
 	Hello, Thanks, Carry, Recommend    bool
+	Compare, WhichBrands               bool // 哪一件比較好 | 有哪些品牌
 }
 
 func (q mockQuery) hasModel() bool { return q.Code != "" || len(q.Keywords) > 0 }
@@ -182,6 +187,24 @@ var mockUnjudged = aliases([]alias[string]{
 	{"牛皮", "材質"}, {"羊皮", "材質"}, {"漆皮", "材質"}, {"帆布", "材質"}, {"鱷魚", "材質"}, {"材質", "材質"},
 }...)
 
+// What the shops also sell and Kura leaves out: it records bags only.
+var mockNotBags = aliases([]alias[string]{
+	{"錢包", "錢包"}, {"钱包", "錢包"}, {"皮夾", "皮夾"}, {"長夾", "長夾"}, {"短夾", "短夾"}, {"卡夾", "卡夾"}, {"卡包", "卡夾"}, {"名片夾", "名片夾"},
+	{"零錢包", "零錢包"}, {"wallet", "錢包"}, {"財布", "錢包"}, {"手錶", "手錶"}, {"腕錶", "手錶"}, {"名錶", "手錶"}, {"鞋子", "鞋子"}, {"鞋", "鞋子"},
+	{"圍巾", "圍巾"}, {"絲巾", "絲巾"}, {"飾品", "飾品"}, {"首飾", "飾品"}, {"項鍊", "項鍊"}, {"戒指", "戒指"}, {"耳環", "耳環"}, {"手鍊", "手鍊"}, {"手環", "手環"},
+	{"衣服", "衣服"}, {"外套", "外套"}, {"帽子", "帽子"}, {"墨鏡", "墨鏡"}, {"太陽眼鏡", "墨鏡"}, {"香水", "香水"}, {"鑰匙圈", "鑰匙圈"}, {"吊飾", "吊飾"},
+}...)
+
+// Brands shoppers name that no source is read for, so that asking for one is
+// answered rather than misread. listing.Brands holds the ones Kura knows.
+var mockNotBrands = aliases([]alias[string]{
+	{"Coach", "COACH"}, {"蔻馳", "COACH"}, {"Balenciaga", "BALENCIAGA"}, {"巴黎世家", "BALENCIAGA"}, {"Burberry", "BURBERRY"}, {"博柏利", "BURBERRY"},
+	{"Givenchy", "GIVENCHY"}, {"紀梵希", "GIVENCHY"}, {"Valentino", "VALENTINO"}, {"范倫鐵諾", "VALENTINO"}, {"Chloé", "CHLOÉ"}, {"Chloe", "CHLOÉ"}, {"蔻依", "CHLOÉ"},
+	{"Delvaux", "DELVAUX"}, {"Moynat", "MOYNAT"}, {"MCM", "MCM"}, {"Longchamp", "LONGCHAMP"}, {"瓏驤", "LONGCHAMP"}, {"Michael Kors", "MICHAEL KORS"},
+	{"Kate Spade", "KATE SPADE"}, {"Tory Burch", "TORY BURCH"}, {"Ferragamo", "FERRAGAMO"}, {"Versace", "VERSACE"}, {"凡賽斯", "VERSACE"},
+	{"Mulberry", "MULBERRY"}, {"Marc Jacobs", "MARC JACOBS"}, {"Rimowa", "RIMOWA"},
+}...)
+
 var unjudgedOrder = []string{"用途", "顏色", "尺寸", "材質"}
 
 // foldWidth turns full-width ASCII (８０，０００　ＬＶ) into its usual form.
@@ -253,9 +276,18 @@ func (sc *scanner) takeRE(re *regexp.Regexp) bool {
 }
 
 var (
-	linkRe    = regexp.MustCompile(`(?:https?://[^\s/]+)?/listing/([^\s/?#，。、）)]+)[^\s，。、）)]*`)
-	idRe      = regexp.MustCompile(`([a-z]+):([\w-]+)`)
-	nthRe     = regexp.MustCompile(`第\s*([0-9]{1,2}|[一二兩三四五六七八九十]{1,3})\s*(?:個|件|款|隻|只|顆)`)
+	linkRe = regexp.MustCompile(`(?:https?://[^\s/]+)?/listing/([^\s/?#，。、）)]+)[^\s，。、）)]*`)
+	idRe   = regexp.MustCompile(`([a-z]+):([\w-]+)`)
+	nthRe  = regexp.MustCompile(`第\s*([0-9]{1,2}|[一二兩三四五六七八九十]{1,3})\s*(?:個|件|款|隻|只|顆)`)
+	// 第一跟第二件, 第一和第二哪個好: the noun left off the first of a pair.
+	nthPairRe = regexp.MustCompile(`第\s*([0-9]{1,2}|[一二兩三四五六七八九十]{1,3})\s*(跟|和|與|及|或|、|還是|哪)`)
+	firstNRe  = regexp.MustCompile(`前\s*([2-4二兩三四])\s*(?:個|件|款|隻|只|顆)`)
+	// 哪個牌子 and 哪個型號 ask about something other than the listings shown.
+	whichElse = regexp.MustCompile(`哪一?個(?:品牌|牌子|型號|顏色|尺寸|包型)`)
+	compareRe = regexp.MustCompile(`哪一?(?:個|件|款|咖|隻|只|顆)|比較好(?:[^的]|$)|比一比|比一下|比較一下|差在哪|差別|差異|怎麼選|(?:第.{1,3}件|這件)\s*(?:比較|相比)`)
+	brandsRe  = regexp.MustCompile(`(?:哪些|哪幾個|哪幾種|什麼|幾個)\s*(?:其他|別的)?的?\s*(?:品牌|牌子)|(?:品牌|牌子)\s*(?:有哪些|有什麼|清單|列表)`)
+	// 放得下長夾 asks how much a bag holds, 送圍巾 what comes with it.
+	besideRe  = regexp.MustCompile(`(?:放|裝|塞|綁|搭|配|附|送)(?:得下|得進|進|下|入|了|個|一個|我的)*\s*$`)
 	lastRe    = regexp.MustCompile(`最後(?:一|那)?\s*(?:個|件|款|隻|只|顆)`)
 	measureRe = regexp.MustCompile(`\d+(?:\.\d+)?(?:\s*[x×*]\s*\d+(?:\.\d+)?)+(?:\s*(?:cm|公分))?|\d+(?:\.\d+)?\s*(?:cm|公分|厘米|吋|寸|inch)`)
 	sizeRe    = regexp.MustCompile(`^[\s-]?(?:\d{2}|pm|mm|gm|bb)`)
@@ -282,24 +314,29 @@ func parseMock(msg string, known func(code string) bool) mockQuery {
 	wide := foldWidth(strings.TrimSpace(msg))
 
 	// Ids first and case-preserved: a shop's own ids may be case-sensitive.
+	var ids []string
 	cut := func(i, j int) { wide = wide[:i] + strings.Repeat("\n", j-i) + wide[j:] }
 	for {
 		m := linkRe.FindStringSubmatchIndex(wide)
 		if m == nil {
 			break
 		}
-		if id, err := url.PathUnescape(wide[m[2]:m[3]]); err == nil && q.ID == "" {
-			q.ID = id
+		if id, err := url.PathUnescape(wide[m[2]:m[3]]); err == nil {
+			ids = append(ids, id)
 		}
 		cut(m[0], m[1])
 	}
 	for _, m := range idRe.FindAllStringSubmatchIndex(wide, -1) {
 		if _, ok := listing.SchemeFor(wide[m[2]:m[3]]); ok {
-			if q.ID == "" {
-				q.ID = wide[m[0]:m[1]]
-			}
+			ids = append(ids, wide[m[0]:m[1]])
 			cut(m[0], m[1])
 		}
+	}
+	if len(ids) > 0 {
+		q.ID = ids[0]
+	}
+	if ids = distinct(ids); len(ids) > 1 {
+		q.IDs = ids
 	}
 
 	sc := &scanner{strings.ToLower(wide)}
@@ -308,13 +345,33 @@ func parseMock(msg string, known func(code string) bool) mockQuery {
 	}
 	// 「我的第一個名牌包」 counts bags in a life, not in a list.
 	sc.any("第一個名牌", "第一個精品", "第一咖", "人生第一個")
-	if m := nthRe.FindStringSubmatch(sc.s); m != nil {
-		if q.Nth, _ = strconv.Atoi(m[1]); q.Nth == 0 {
-			q.Nth = int(cjkNumber(m[1]))
+	q.Compare = compareRe.MatchString(whichElse.ReplaceAllString(sc.s, ""))
+	sc.s = nthPairRe.ReplaceAllString(sc.s, "第${1}件${2}")
+	var nths []int
+	count := func(s string) int {
+		if n, err := strconv.Atoi(s); err == nil {
+			return n
 		}
-		sc.takeRE(nthRe)
-	} else if sc.takeRE(lastRe) {
-		q.Nth = -1
+		return int(cjkNumber(s))
+	}
+	for _, m := range nthRe.FindAllStringSubmatch(sc.s, -1) {
+		nths = append(nths, count(m[1]))
+	}
+	sc.takeRE(nthRe)
+	if m := firstNRe.FindStringSubmatch(sc.s); m != nil && q.Compare {
+		for n := range count(m[1]) {
+			nths = append(nths, n+1)
+		}
+		sc.takeRE(firstNRe)
+	}
+	if sc.takeRE(lastRe) {
+		nths = append(nths, -1)
+	}
+	if len(nths) > 0 {
+		q.Nth = nths[0]
+	}
+	if nths = distinct(nths); len(nths) > 1 {
+		q.Nths = nths
 	}
 
 	unjudged := map[string]bool{}
@@ -366,6 +423,11 @@ func parseMock(msg string, known func(code string) bool) mockQuery {
 			q.OtherBrands = append(q.OtherBrands, a.v)
 		}
 	}
+
+	// After the known brands, so none of theirs is taken; before the types,
+	// for 零錢包 beside 腰包.
+	q.NotBags = sc.beside(mockNotBags)
+	q.NotBrands = sc.beside(mockNotBrands)
 
 	for _, a := range mockCategories {
 		at, _ := sc.take(a.s)
@@ -420,11 +482,13 @@ func parseMock(msg string, known func(code string) bool) mockQuery {
 
 	// Follow-up wording before sort wording: 「更便宜」 asks to go below what was
 	// shown, 「最便宜」 asks for an order.
-	q.AnyBrand = sc.any("其他品牌", "其他牌子", "別的品牌", "別的牌子", "不限品牌", "不限牌子", "品牌不限", "牌子不限")
+	anyBrand := sc.any("什麼牌子都", "什麼品牌都", "哪個牌子都", "哪個品牌都")
+	q.WhichBrands = sc.takeRE(brandsRe)
+	q.AnyBrand = anyBrand || sc.any("其他品牌", "其他牌子", "別的品牌", "別的牌子", "不限品牌", "不限牌子", "品牌不限", "牌子不限")
 	q.AnyPrice = sc.any("不限預算", "預算不限", "價格不限")
 	q.Cheaper = sc.any("更便宜", "再便宜", "便宜一點", "便宜點", "便宜一些", "太貴", "更低價")
 	q.Dearer = sc.any("更貴", "貴一點", "貴一些", "預算可以再高", "預算可以高", "預算再高", "預算拉高")
-	q.Better = sc.any("成色更好", "狀況更好", "成色再好", "狀況再好", "成色好一點", "狀況好一點", "更新一點", "更好的成色")
+	q.Better = sc.any("成色更好", "狀況更好", "成色再好", "狀況再好", "成色好一點", "狀況好一點", "成色比較好的", "狀況比較好的", "更新一點", "更好的成色")
 	q.More = sc.any("還有嗎", "還有沒有", "還有別的", "還有其他", "其他的", "其他", "再看", "更多", "換一批", "下一批")
 
 	for _, a := range mockRanks {
@@ -453,7 +517,7 @@ func parseMock(msg string, known func(code string) bool) mockQuery {
 	q.This = sc.any("這件", "那件", "這一件", "那一件", "這個包", "那個包", "這隻", "這只", "這顆")
 	q.Vague = sc.any("這個", "那個", "它")
 	q.Similar = sc.any("類似", "相似", "同款", "差不多的", "很像")
-	q.Price = sc.any("行情", "多少錢", "價位", "合理", "保值", "市價", "值多少", "大概多少")
+	q.Price = sc.any("行情", "多少錢", "價位", "漲", "跌", "走勢", "趨勢", "合理", "保值", "市價", "值多少", "大概多少")
 	q.Authentic = sc.any("真的嗎", "真偽", "正品", "真品", "假貨", "假的", "仿冒", "保真", "是真的")
 	q.Logistics = sc.any("運費", "關稅", "稅", "付款", "刷卡", "怎麼買", "如何購買", "寄到", "寄送", "運送", "匯率", "退貨")
 	mine := sc.any("我的包", "我有一個", "我有一咖", "我有一只", "我手上", "我自己的", "家裡的")
@@ -476,6 +540,34 @@ func parseMock(msg string, known func(code string) bool) mockQuery {
 		}
 	}
 	return q
+}
+
+func distinct[T comparable](xs []T) []T {
+	var out []T
+	for _, x := range xs {
+		if !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// beside reads the names in table that the message asks for, leaving out the
+// ones it only mentions: 不要錢包, 放得下長夾.
+func (sc *scanner) beside(table []alias[string]) []string {
+	var out []string
+	for _, a := range table {
+		// 多少錢包含運費 holds 錢包 but asks about a price.
+		if i := strings.Index(sc.s, a.s); i >= 0 && a.v == "錢包" && startsAny(sc.s[i+len(a.s):], "含", "括") {
+			continue
+		}
+		at, _ := sc.take(a.s)
+		if at < 0 || notRe.MatchString(sc.s[:at]) || besideRe.MatchString(sc.s[:at]) || slices.Contains(out, a.v) {
+			continue
+		}
+		out = append(out, a.v)
+	}
+	return out
 }
 
 func startsAny(s string, prefixes ...string) bool {
@@ -512,7 +604,10 @@ var (
 	afterRe  = regexp.MustCompile(`^\s*(元|塊錢|塊|圓|台幣|日圓|日幣|日元|円|jpy|ntd|nt|twd)?\s*(以上|起|左右|上下|出頭|以內|以下|之內|內)?`)
 	// Read before minBefore, which matches the 「超過」 inside 「不要超過」 and
 	// would turn a ceiling into a floor.
-	maxBefore                                       = regexp.MustCompile(`(?:不|別)(?:要|能|想|可以|可)?(?:超過|高於|多於)\s*(?:nt\$?|\$|¥)?\s*$`)
+	maxBefore = regexp.MustCompile(`(?:不|別)(?:要|能|想|可以|可)?(?:超過|高於|多於)\s*(?:nt\$?|\$|¥)?\s*$`)
+	// 超過 5 萬的不要: what follows turns a floor into a ceiling, and 5 萬以下的不要
+	// a ceiling into a floor.
+	notAfter                                        = regexp.MustCompile(`^\s*的?\s*(?:包)?\s*(?:就|都|我)?\s*(?:不要|不考慮|不想要|不買|不行|太貴)(?:了|喔|啦)?\s*(?:$|[，。、！!,.])`)
 	yenBefore, approxBefore, minBefore, moneyBefore = regexp.MustCompile(`(?:¥|jpy|日圓|日幣|日元)\s*$`),
 		regexp.MustCompile(`(?:大概|大約|約|差不多)(?:是|在)?\s*(?:nt\$?|\$|¥)?\s*$`),
 		regexp.MustCompile(`(?:至少|起碼|最少|不(?:要|能)?(?:低|少)於|超過|高於)\s*(?:nt\$?|\$|¥)?\s*$`),
@@ -605,13 +700,18 @@ func parseMoney(sc *scanner, q *mockQuery, known func(string) bool) {
 		}
 		rest := sc.s[x.end+len(after[0]):]
 		over := after[2] == "" && strings.HasPrefix(rest, "多") && !strings.HasPrefix(rest, "多少") // 5萬多
+		floor := after[2] == "以上" || after[2] == "起" || minBefore.MatchString(before)
+		ceiling := maxBefore.MatchString(before)
+		if refused := notAfter.MatchString(rest); refused && !ceiling && !ranged {
+			floor, ceiling = after[2] == "以內" || after[2] == "以下" || after[2] == "之內" || after[2] == "內", floor
+		}
 		q.Yen = q.Yen || yenBefore.MatchString(before) || startsAny(after[1], "日", "円", "jpy")
 		switch {
 		case ranged:
 			q.Min, q.Max = int64(min(lo, hi)), int64(max(lo, hi))
-		case maxBefore.MatchString(before):
+		case ceiling:
 			q.Max = max(q.Max, int64(hi))
-		case after[2] == "以上" || after[2] == "起" || minBefore.MatchString(before):
+		case floor:
 			q.Min = int64(hi)
 		case after[2] == "左右" || after[2] == "上下" || after[2] == "出頭" || over ||
 			after[2] == "" && approxBefore.MatchString(before):

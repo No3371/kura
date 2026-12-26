@@ -90,6 +90,10 @@ func (m *Mock) Chat(ctx context.Context, sessionID, msg string, emit func(Event)
 	if err != nil {
 		return err
 	}
+	// Said first: the list below it leaves something out.
+	if s := untrackedLine(q); s != "" && !slices.Contains(r.text, s) {
+		r.text = append([]string{s}, r.text...)
+	}
 	// A question about shipping inside a search still gets its answer.
 	if q.Logistics && !slices.Contains(r.text, shipText) {
 		r.add(shipText)
@@ -184,6 +188,9 @@ type mockIntent string
 
 const (
 	askOwned     mockIntent = "owned"
+	askUntracked mockIntent = "untracked"
+	askCompare   mockIntent = "compare"
+	askBrands    mockIntent = "brands"
 	askListing   mockIntent = "listing"
 	askSimilar   mockIntent = "similar"
 	askFollow    mockIntent = "follow-up"
@@ -206,12 +213,18 @@ func (q mockQuery) intent(mem mockMemo, held bool) mockIntent {
 	switch {
 	case q.Owned && q.ID == "":
 		return askOwned
+	case q.untracked():
+		return askUntracked
+	case q.compares(mem, held):
+		return askCompare
 	case q.ID != "" && !q.Similar && !q.Cheaper:
 		return askListing
 	case (q.Similar || q.ID != "") && pointed:
 		return askSimilar
 	case q.Nth != 0 && (held || !q.hasFilter()), held && (q.This || q.Vague && !q.hasFilter()):
 		return askFollow
+	case q.WhichBrands:
+		return askBrands
 	case held && (q.Cheaper || q.Dearer || q.Better || q.More):
 		return askAdjust
 	case q.Authentic:
@@ -230,11 +243,44 @@ func (q mockQuery) intent(mem mockMemo, held bool) mockIntent {
 	return askUnclear
 }
 
+// untracked reports a message about something Kura has no data on, rather than
+// one that only mentions it beside a bag it could look for.
+func (q mockQuery) untracked() bool {
+	if q.ID != "" || q.Nth != 0 {
+		return false
+	}
+	return len(q.NotBrands) > 0 && q.Brand == "" && !q.hasModel() ||
+		len(q.NotBags) > 0 && q.Category == "" && !q.hasModel()
+}
+
+// compares reports a question about two or more listings: named by id or by
+// place in the last list, 「這件」 beside another, or, with none named, the
+// whole of a list short enough to be what 「哪一件比較好」 means.
+func (q mockQuery) compares(mem mockMemo, held bool) bool {
+	switch {
+	case q.Similar || q.Cheaper:
+		return false
+	case len(q.IDs) > 1, len(q.Nths) > 1:
+		return true
+	case !q.Compare || !held:
+		return false
+	case q.Nth != 0 || q.ID != "":
+		return mem.Focus != "" && (q.This || q.Vague)
+	}
+	return !q.hasFilter() && !q.This && !q.Better && len(mem.Shown) > 1
+}
+
 func (t *mockTurn) answer(q mockQuery) (reply, error) {
 	fixed := func(text ...string) (reply, error) { return reply{text: text, prompts: introPrompts}, nil }
 	switch q.intent(t.mem, t.held) {
 	case askOwned:
 		return fixed(ownText)
+	case askUntracked:
+		return t.untracked(q)
+	case askCompare:
+		return t.compare(q)
+	case askBrands:
+		return t.brands(q)
 	case askListing:
 		return t.listing(q.ID, q)
 	case askSimilar:
@@ -790,6 +836,7 @@ type statsOut struct {
 	SoldStats string     `json:"sold_stats"`
 	Sold      int        `json:"sold_observed"`
 	Days      *float64   `json:"median_days_to_sell"`
+	Trend     trendView  `json:"asking_price_trend"`
 }
 
 // price answers 「行情多少」 for one model.
@@ -873,6 +920,7 @@ func (t *mockTurn) price(q mockQuery) (reply, error) {
 	}
 	r.add(strings.Join(b, "\n"))
 
+	r.add(trendZH(s.Trend))
 	switch {
 	case s.SoldStats != "":
 		r.add("已售出件數與天數：資料不足。")
@@ -914,6 +962,27 @@ func (t *mockTurn) price(q mockQuery) (reply, error) {
 	}
 	t.mem = mockMemo{Query: model, Shown: ids(cheapest), Seen: ids(cheapest)}
 	return r, nil
+}
+
+// trendZH words a trend as the model page's tile does.
+func trendZH(v trendView) string {
+	over := fmt.Sprintf("（同店同等級，比較 %d 件；開價不是成交價）", v.Listings)
+	head := fmt.Sprintf("近 %d 天開價", v.WindowDays)
+	switch {
+	case v.State == "up" && v.ChangePct != nil:
+		return head + "漲 " + pctText(*v.ChangePct) + "%" + over + "。"
+	case v.State == "down" && v.ChangePct != nil:
+		return head + "跌 " + pctText(-*v.ChangePct) + "%" + over + "。"
+	case v.State == "flat":
+		return head + "沒有明顯變化" + over + "。"
+	case v.State == "short_history":
+		return head + fmt.Sprintf("：資料不足，需要滿 %d 天的完整記錄。", v.WindowDays)
+	case v.State == "few_listings":
+		return head + "：資料不足，可比較的商品不夠多。"
+	case v.State == "no_code":
+		return head + "：資料不足，沒有型號編號，無法確定是同一款。"
+	}
+	return head + "：資料不足。"
 }
 
 // commonGroup picks the model a set of search hits is mostly about; a model
@@ -1021,29 +1090,37 @@ func gradeZH(it radar.Item) string { return strings.TrimSpace(shopOf(it) + " " +
 func bullets(items []radar.Item) string {
 	var b []string
 	for _, it := range items {
-		s := fmt.Sprintf("- [[%s]] %s，NT$%s，", it.ID, gradeZH(it), comma(it.PriceTWD))
-		switch f := it.Fair; {
-		case f == nil:
-			s += "樣本不足，暫不估行情"
-		case f.Anomaly:
-			s += "價格異常低，請先確認狀況"
-		default:
-			pct := int(math.Round(math.Abs(f.DealPct) * 100))
-			switch {
-			case f.DealPct >= nearBand:
-				s += fmt.Sprintf("比行情 NT$%s 低 %d%%", comma(f.FairTWD), pct)
-			case f.DealPct <= -nearBand:
-				s += fmt.Sprintf("比行情 NT$%s 高 %d%%", comma(f.FairTWD), pct)
-			default:
-				s += fmt.Sprintf("接近行情 NT$%s", comma(f.FairTWD))
-			}
-			if f.Confidence == "low" {
-				s += "（低信心）"
-			}
-		}
-		b = append(b, s)
+		b = append(b, "- "+oneLine(it))
 	}
 	return strings.Join(b, "\n")
+}
+
+func oneLine(it radar.Item) string {
+	s := fmt.Sprintf("[[%s]] %s，", it.ID, gradeZH(it))
+	if it.Status != "active" {
+		return s + "已找到新主人，最後售價 NT$" + comma(it.PriceTWD)
+	}
+	s += "NT$" + comma(it.PriceTWD) + "，"
+	switch f := it.Fair; {
+	case f == nil:
+		s += "樣本不足，暫不估行情"
+	case f.Anomaly:
+		s += "價格異常低，請先確認狀況"
+	default:
+		pct := int(math.Round(math.Abs(f.DealPct) * 100))
+		switch {
+		case f.DealPct >= nearBand:
+			s += fmt.Sprintf("比行情 NT$%s 低 %d%%", comma(f.FairTWD), pct)
+		case f.DealPct <= -nearBand:
+			s += fmt.Sprintf("比行情 NT$%s 高 %d%%", comma(f.FairTWD), pct)
+		default:
+			s += fmt.Sprintf("接近行情 NT$%s", comma(f.FairTWD))
+		}
+		if f.Confidence == "low" {
+			s += "（低信心）"
+		}
+	}
+	return s
 }
 
 // rankZH words a condition floor. The rank itself is Kura's internal bridge
@@ -1117,6 +1194,19 @@ func limitsLine(q mockQuery) string {
 		what = strings.Join(q.Unjudged[:n-1], "、") + "和" + what
 	}
 	return not + what + "我不會判斷，請看商品頁的尺寸與照片。"
+}
+
+// untrackedLine names what the shopper asked for that Kura has no data on.
+func untrackedLine(q mockQuery) string {
+	switch {
+	case len(q.NotBags) > 0 && len(q.NotBrands) > 0:
+		return fmt.Sprintf("Kura 只收錄包，沒有%s的資料，也沒有追蹤 %s。", strings.Join(q.NotBags, "、"), strings.Join(q.NotBrands, "、"))
+	case len(q.NotBags) > 0:
+		return fmt.Sprintf("Kura 只收錄包，沒有%s的資料。", strings.Join(q.NotBags, "、"))
+	case len(q.NotBrands) > 0:
+		return fmt.Sprintf("Kura 沒有追蹤 %s。", strings.Join(q.NotBrands, "、"))
+	}
+	return ""
 }
 
 func otherBrandsLine(q mockQuery) string {

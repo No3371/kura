@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 
@@ -47,6 +48,8 @@ const systemPrompt = `你是 Kura 的「AI 找包顧問」，協助台灣買家�
   信心度低或樣本少時要說明；deal_pct 為正代表低於行情。不要把行情估計說成保證。
 - 工具結果帶有 sold_stats: insufficient_history 時，代表 Kura 的記錄時間還不夠：已售出件數、售出率與售出天數都未知（不是 0）。
   請說「資料不足」，不要推測，也不要當成賣不掉。
+- asking_price_trend 是店家開價（不是成交價）和 {{trend_days}} 天前相比：state 為 up 或 down 才說漲跌與 change_pct；
+  flat 說「沒有明顯變化」，其他 state 說「資料不足」，不要自己推算漲跌。
 - price_anomaly 為 true 的商品比行情低超過 {{anomaly_pct}}%，多半有標題沒寫的瑕疵或缺件：不要當成好價推薦，
   若提到它，請提醒使用者先用 get_listing 或商品頁確認狀況。
 - Kura 不提供真偽鑑定；真偽與商品狀況以賣家說明為準。
@@ -67,7 +70,8 @@ func buildSystemPrompt() string {
 		shopText = "（尚無）"
 	}
 	return strings.NewReplacer("{{categories}}", strings.Join(cats, ", "), "{{brands}}", strings.Join(brands, ", "),
-		"{{anomaly_pct}}", pctText(radar.AnomalyPct), "{{shops}}", shopText).
+		"{{anomaly_pct}}", pctText(radar.AnomalyPct),
+		"{{trend_days}}", strconv.Itoa(int(radar.TrendWindow/(24*time.Hour))), "{{shops}}", shopText).
 		Replace(systemPrompt)
 }
 
@@ -129,7 +133,8 @@ func toolSpecs() []toolSpec {
 			Name: "model_price_stats",
 			Description: "Market statistics for one model: price by condition rank, how many sold, " +
 				"sell-through and median days to sell, plus the cheapest active listings. " +
-				"Sold count, sell-through and days to sell are omitted (sold_stats: insufficient_history) until Kura has enough crawl history; they are then unknown, not zero.",
+				"Sold count, sell-through and days to sell are omitted (sold_stats: insufficient_history) until Kura has enough crawl history; they are then unknown, not zero. " +
+				"asking_price_trend compares shops' asking prices with those one window ago; change_pct (a fraction) comes only with state up or down.",
 			Properties: map[string]any{
 				"brand":      map[string]any{"type": "string"},
 				"model_code": map[string]any{"type": "string"},

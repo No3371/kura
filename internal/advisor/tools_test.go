@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/No3371/kura/internal/listing"
+	"github.com/No3371/kura/internal/radar"
 )
 
 func TestSoldStatsGatedUntilHistory(t *testing.T) {
@@ -103,5 +104,29 @@ func TestSoldStatsGatedUntilHistory(t *testing.T) {
 	top = m["top_models"].([]any)[0].(map[string]any)
 	if top["sold_observed"] != float64(1) {
 		t.Errorf("market_overview: top_models[0].sold_observed = %v, want 1", top["sold_observed"])
+	}
+}
+
+// The figure goes out only for a clear rise or fall; anything else says why.
+func TestTrendView(t *testing.T) {
+	for _, c := range []struct {
+		tr   radar.Trend
+		want string
+	}{
+		{radar.Trend{State: "down", Pct: -0.0849, Listings: 24}, `{"window_days":30,"state":"down","change_pct":-0.08,"compared_listings":24}`},
+		{radar.Trend{State: "up", Pct: 0.119, Listings: 24}, `{"window_days":30,"state":"up","change_pct":0.12,"compared_listings":24}`},
+		{radar.Trend{State: "flat", Pct: 0.03, Listings: 24}, `{"window_days":30,"state":"flat","compared_listings":24}`},
+		{radar.Trend{State: "few_listings"}, `{"window_days":30,"state":"few_listings"}`},
+	} {
+		if got := marshal(toTrend(c.tr)); got != c.want {
+			t.Errorf("%+v = %s, want %s", c.tr, got, c.want)
+		}
+	}
+	res, err := testTools(t).Run("model_price_stats", `{"brand":"HERMES","model_code":"056289CK"}`)
+	if err != nil || !strings.Contains(res.JSON, `"asking_price_trend":{"window_days":30,"state":"short_history"}`) {
+		t.Errorf("model_price_stats: %v %s", err, res.JSON)
+	}
+	if p := buildSystemPrompt(); !strings.Contains(p, "和 30 天前相比") || strings.Contains(p, "{{") {
+		t.Error("the system prompt does not state the trend window, or left a placeholder")
 	}
 }
