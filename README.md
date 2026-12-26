@@ -12,6 +12,12 @@ normalises them into a price database, and builds two things on top:
   *「預算 8 萬，想找通勤可以放 A4 的 LV 托特包」* by querying the radar, and recommends only
   listings that actually exist, with TWD prices and the reasoning behind each pick.
 
+Around them is a complete site in Traditional Chinese: browse and search, listing and model
+pages, a model directory, a watchlist with in-site notifications, and pages on how the numbers
+are made. It is a demo, and says so. Listings and prices come from the shops' pages, and the
+statistics are computed from them; the members are made up, there are no accounts, and
+「這週 N 人在找」 is a seeded number. `/methodology` (行情怎麼算) lists which is which.
+
 It is a single Go binary (crawler + API + embedded UI) on SQLite.
 
 ```
@@ -34,21 +40,21 @@ flowchart LR
     DB --> R[Radar engine<br/>in-memory index, rebuilt on change<br/>comparables · fair value · drops · stats]
     R --> API[JSON API]
     R --> T[Advisor tools<br/>search_listings · model_price_stats<br/>get_listing · market_overview]
-    T --> A[Claude agent loop<br/>streaming · tool use · prompt caching]
+    T --> A[Advisor<br/>Claude or OpenAI agent loop, streaming<br/>rule-based without a key]
     A -- SSE --> UI[Web UI]
     API --> UI
 ```
 
 | Package | Responsibility |
 |---|---|
-| `internal/crawl` | Polite HTTP fetcher; crawler that records sweeps, price changes, sold items |
+| `internal/crawl` | Polite HTTP fetcher; crawler that records sweeps, price changes, sold items; scheduler for full crawls and refreshes |
 | `internal/source/brandoff` | BRAND OFF adapter: list/product parsers (fixture-tested) and paginated sweeper |
 | `internal/source/grare` | GALLERY RARE adapter: list/product parsers (fixture-tested), first-page sweeper |
 | `internal/source/allu` | ALLU adapter: Nuxt page-payload parsers (fixture-tested), ALLU公式-only, capped newest-first sweeper |
 | `internal/listing` | Source-independent model: condition ranks, categories, brand aliases (EN/中/日) |
 | `internal/store` | SQLite schema and queries (pure-Go driver, no cgo) |
-| `internal/radar` | Fair value, deal score, confidence, drops, per-model stats |
-| `internal/advisor` | Claude and OpenAI agents, tool implementations, offline mock, chat gate |
+| `internal/radar` | Fair value, deal score, confidence, drops, per-model stats, asking-price trend, what changed since a listing or model was tracked |
+| `internal/advisor` | Claude and OpenAI agents, tool implementations, rule-based advisor, chat gate |
 | `internal/judge` | Plain-HTTP client for TypeSafe Jev (typed classification questions) |
 | `internal/web` | API, SSE chat endpoint, per-IP rate limits, embedded vanilla-JS UI |
 
@@ -378,8 +384,8 @@ messages (all intents, 2–3 per abuse class, hard negatives such as 「幫我�
 
 These rows were written by the same author as the questions and are mostly clear-cut. The
 precision target (≥ 0.95 at the block line on zh-TW) still has to be shown on a larger
-gold set with obfuscated injections, Simplified Chinese and real shadow traffic. The hosted
-demo already runs the gate with `-judge enforce` (`railway.toml`), on the numbers above.
+gold set with obfuscated injections, Simplified Chinese and real shadow traffic. The deploy
+config (`railway.toml`) already sets `-judge enforce`, on the numbers above.
 
 ## Running it
 
@@ -419,6 +425,9 @@ export TYPESAFE_API_KEY=...              # optional; turns on the chat gate in s
 | `-ban-after` · `-ban-for` | `5` · `12h` | Gate-blocked turns from one client IP within an hour before it is refused chat for the ban duration (`-ban-after 0` = no bans; has no effect unless `-judge enforce`) |
 | `-trust-proxy` | off | Rate-limit and ban on the last `X-Forwarded-For` hop (set behind one reverse proxy, e.g. Railway) |
 
+`./kura serve -h` lists the rest: listen address, crawl at startup, user agent, fallback FX
+rate, and `-no-crawl-api` for a public deploy.
+
 A full sweep of the six default brands is roughly 300 list pages, about 20 minutes at the
 default delay. ALLU adds at most 10 pages per brand.
 
@@ -432,11 +441,13 @@ default delay. ALLU adds at most 10 pages per brand.
 | `GET /api/models?brand=` · `GET /api/models/{brand}/{key}` | Per-model statistics |
 | `GET /api/directory?brand=&sort=&limit=&offset=` | Models with listings in sale, paged; `sort` = `listed`, `price_asc` or `price_desc` |
 | `GET /api/drops` | Recent price cuts |
+| `GET /api/daily` | Home's 每日一品: one real listing per Taipei day, kept even if it sells that day |
+| `GET /api/wanted` | Home's 大家都在找: five models ranked by the seeded weekly number, with real median, count and trend |
 | `GET /api/member` | Three demo personas, each with a watchlist picked from live models and listings and a backdated tracked-at per entry; an entry's events come from `/api/watch` |
 | `POST /api/watch` `{entries: [{key, at}]}` | What happened to tracked listings (`{source}:{id}`) and models (`model:{brand}/{group_key}`) since `at`: each entry now, and `drop`, `gone`, `new` and `below` events from recorded changes. Stateless: the watchlist lives in the visitor's browser, and entries are neither stored nor logged. Unknown keys return `found: false`; 429 over `-watch-rate`, 400 over 100 entries, 512 bytes a key or 64 KiB |
 | `GET /api/pipeline` | Crawl cadence, per-shop freshness, and the latest full crawls and refreshes with a status each |
 | `POST /api/chat` `{session, message}` | Advisor, streamed as Server-Sent Events: `session` first (who answers, whether the conversation is remembered), then `tool_call`, `tool_result`, `listings`, `text`, `suggest`, `error`, and always `done` last. Refusals are JSON `{error, code, retry_after}`: 429 over the rate limit, 403 while banned, 400 over 1,000 characters |
-| `POST /api/crawl` | Start a crawl in the background |
+| `POST /api/crawl` | Start a crawl in the background (refused with `-no-crawl-api`) |
 
 The UI's client routes are `/`, `/browse`, `/models`, `/listing/{id}`, `/model/{brand}/{key}`,
 `/advisor`, `/watchlist`, `/settings`, `/join`, `/methodology`, `/pipeline`, `/about`, `/faq`,
@@ -488,11 +499,11 @@ go test ./...
 - **Landed cost.** Prices exclude international shipping and Taiwan import duties/VAT. A
   landed-cost estimator would make TWD comparisons with local listings fair.
 - **Marketing automation.** Member segments from advisor conversations, plus Claude-drafted
-  LINE/EDM copy for "price dropped on a model you asked about" alerts. The data model
-  (price-drop events, per-model interest) already supports it.
+  LINE/EDM copy for "price dropped on a model you asked about" alerts. Price-drop events are
+  recorded; who is interested in what is not, since watchlists stay in the visitor's browser.
 - **Chat gate eval.** A ~150-message zh-TW gold set and a `kura judge-eval` command
   (intent confusion matrix, per-class precision/recall at each line) are the next step,
-  to check the thresholds the hosted demo already enforces. A token-based spend cap
+  to check the thresholds the deploy config already enforces. A token-based spend cap
   for the advisor is separate work.
 - **Observability.** The fetcher keeps request/byte/retry/error counters; exposing them and
   sweep durations as Prometheus metrics is a small step.
