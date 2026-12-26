@@ -83,6 +83,21 @@ func TestGateAdvisor(t *testing.T) {
 	}
 }
 
+func TestDemoBehind(t *testing.T) {
+	mock := &advisor.Mock{}
+	if adv, b := demoBehind(mock, nil, 1); adv != advisor.Advisor(mock) || b != nil {
+		t.Error("the mock got a budget; it spends nothing")
+	}
+	ai := &advisor.Claude{}
+	if adv, b := demoBehind(ai, nil, 0); adv != advisor.Advisor(ai) || b != nil {
+		t.Error("-chat-daily 0 still capped the advisor")
+	}
+	adv, b := demoBehind(ai, nil, 1)
+	if !advisor.HasDemo(adv) || b == nil || advisor.BaseMode(adv) != ai.Mode() {
+		t.Errorf("capped: demo %v, budget %v, mode %s", advisor.HasDemo(adv), b != nil, advisor.BaseMode(adv))
+	}
+}
+
 func TestCheckSchedule(t *testing.T) {
 	const h = time.Hour
 	for _, c := range []struct {

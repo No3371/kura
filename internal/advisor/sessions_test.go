@@ -1,8 +1,10 @@
 package advisor
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"time"
 )
 
 // Each turn here is "u<n>" plus one or two replies; commit must keep the last
@@ -30,5 +32,47 @@ func TestCommitKeepsLastTurns(t *testing.T) {
 	}
 	if !slices.IsSorted(s.turns) {
 		t.Fatalf("turns out of order: %v", s.turns)
+	}
+}
+
+func TestSessionLockWaits(t *testing.T) {
+	defer func(d time.Duration) { sessionLockWait = d }(sessionLockWait)
+	sessionLockWait = 120 * time.Millisecond
+	var s conversation[string]
+	s.mu.Lock()
+	if s.lock(context.Background()) {
+		t.Fatal("took a session another turn still holds")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if s.lock(ctx) {
+		t.Fatal("took a held session for a cancelled turn")
+	}
+	// A stopped turn still rolling back lets go shortly.
+	sessionLockWait = 5 * time.Second
+	time.AfterFunc(60*time.Millisecond, s.mu.Unlock)
+	if !s.lock(context.Background()) {
+		t.Fatal("gave up on a session freed within the wait")
+	}
+}
+
+func TestSessionStoreHas(t *testing.T) {
+	var st sessionStore[string]
+	if st.has("s") || len(st.m) != 0 {
+		t.Fatal("an unknown session is held, or was created by asking")
+	}
+	s := st.get("s")
+	if st.has("s") {
+		t.Error("a session with no finished turn is held")
+	}
+	s.mu.Lock()
+	if !st.has("s") {
+		t.Error("a session with a turn in flight is not held")
+	}
+	s.mu.Unlock()
+	s.messages = append(s.messages, "u")
+	s.commit(0)
+	if !st.has("s") {
+		t.Error("a session with a finished turn is not held")
 	}
 }

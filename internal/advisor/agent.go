@@ -1,6 +1,7 @@
 // Package advisor implements the "AI 找包顧問": a Claude tool-use agent that
 // answers bag-hunting questions using only Kura's own listing data, plus an
-// offline rule-based fallback for running the demo without an API key.
+// offline rule-based fallback for running the demo without an API key or past
+// the day's AI budget.
 package advisor
 
 import (
@@ -17,13 +18,23 @@ import (
 
 // Event is streamed to the browser over SSE.
 type Event struct {
-	Type     string       `json:"type"` // text | tool_call | tool_result | listings | error | done
+	// session | text | tool_call | tool_result | listings | suggest | error | done
+	Type     string       `json:"type"`
 	Text     string       `json:"text,omitempty"`
 	Tool     string       `json:"tool,omitempty"`
 	Input    string       `json:"input,omitempty"`
 	Summary  string       `json:"summary,omitempty"`
 	IsError  bool         `json:"is_error,omitempty"`
 	Listings []radar.Item `json:"listings,omitempty"`
+	// Prompts are follow-ups the shopper can send as they are (suggest).
+	Prompts []string `json:"prompts,omitempty"`
+	// Retry: sending the same message again can succeed (error).
+	Retry bool `json:"retry,omitempty"`
+	// Demo says who answers when it is not an AI backend (session): "rules",
+	// none is configured; "budget", today's AI turns are spent.
+	Demo string `json:"demo,omitempty"`
+	// Fresh: whoever answers holds no earlier turn of this session (session).
+	Fresh bool `json:"fresh,omitempty"`
 }
 
 // Advisor answers one user message in a session, streaming events.
@@ -53,6 +64,8 @@ func NewClaude(client anthropic.Client, model string, tools *Tools, log *slog.Lo
 		system: buildSystemPrompt(), tools: toolDefs()}
 }
 
+func (c *Claude) remembers(session string) bool { return c.sessions.has(session) }
+
 func (c *Claude) Mode() string { return "claude:" + c.Model }
 
 func (c *Claude) params(messages []anthropic.BetaMessageParam) anthropic.BetaMessageNewParams {
@@ -74,8 +87,8 @@ func (c *Claude) params(messages []anthropic.BetaMessageParam) anthropic.BetaMes
 
 func (c *Claude) Chat(ctx context.Context, sessionID, message string, emit func(Event)) error {
 	s := c.sessions.get(sessionID)
-	if !s.mu.TryLock() {
-		return shopperErr("這個對話還在回覆上一則訊息，請稍候", nil)
+	if !s.lock(ctx) {
+		return retryErr("這個對話還在回覆上一則訊息，請稍候", nil)
 	}
 	defer s.mu.Unlock()
 
@@ -173,11 +186,11 @@ func describeAPIError(err error) error {
 	if apiErr, ok := errors.AsType[*anthropic.Error](err); ok {
 		switch apiErr.StatusCode {
 		case 401, 403:
-			return shopperErr("顧問暫時無法使用，請稍後再試", fmt.Errorf("Claude API 驗證失敗，請確認 ANTHROPIC_API_KEY: %w", err))
+			return retryErr("顧問暫時無法使用，請稍後再試", fmt.Errorf("Claude API 驗證失敗，請確認 ANTHROPIC_API_KEY: %w", err))
 		case 429:
-			return shopperErr("目前詢問的人較多，請稍後再試", err)
+			return retryErr("目前詢問的人較多，請稍後再試", err)
 		case 529:
-			return shopperErr("顧問目前忙碌中，請稍後再試", err)
+			return retryErr("顧問目前忙碌中，請稍後再試", err)
 		}
 	}
 	return err

@@ -70,12 +70,14 @@ func NewOpenAI(apiKey, baseURL, model, effort string, tools *Tools, log *slog.Lo
 	return o
 }
 
+func (o *OpenAI) remembers(session string) bool { return o.sessions.has(session) }
+
 func (o *OpenAI) Mode() string { return "openai:" + o.Model }
 
 func (o *OpenAI) Chat(ctx context.Context, sessionID, message string, emit func(Event)) error {
 	s := o.sessions.get(sessionID)
-	if !s.mu.TryLock() {
-		return shopperErr("這個對話還在回覆上一則訊息，請稍候", nil)
+	if !s.lock(ctx) {
+		return retryErr("這個對話還在回覆上一則訊息，請稍候", nil)
 	}
 	defer s.mu.Unlock()
 
@@ -243,7 +245,7 @@ func (o *OpenAI) stream(ctx context.Context, input []json.RawMessage, emit func(
 			if e := r.Error; e != nil {
 				err = fmt.Errorf("OpenAI response failed: %s: %s", e.Code, e.Message)
 				if e.Code == "rate_limit_exceeded" {
-					return nil, shopperErr("目前詢問的人較多，請稍後再試", err)
+					return nil, retryErr("目前詢問的人較多，請稍後再試", err)
 				}
 			}
 			return nil, err
@@ -271,11 +273,11 @@ func describeOpenAIError(resp *http.Response) error {
 	err := fmt.Errorf("OpenAI API %d: %s", resp.StatusCode, detail)
 	switch {
 	case resp.StatusCode == 401 || resp.StatusCode == 403:
-		return shopperErr("顧問暫時無法使用，請稍後再試", fmt.Errorf("OpenAI API 驗證失敗，請確認 OPENAI_API_KEY: %w", err))
+		return retryErr("顧問暫時無法使用，請稍後再試", fmt.Errorf("OpenAI API 驗證失敗，請確認 OPENAI_API_KEY: %w", err))
 	case resp.StatusCode == 429:
-		return shopperErr("目前詢問的人較多，請稍後再試", err)
+		return retryErr("目前詢問的人較多，請稍後再試", err)
 	case resp.StatusCode >= 500:
-		return shopperErr("顧問目前忙碌中，請稍後再試", err)
+		return retryErr("顧問目前忙碌中，請稍後再試", err)
 	}
 	return err
 }

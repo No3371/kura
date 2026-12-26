@@ -1,11 +1,15 @@
 # Kura advisor completion (顧問)
 
-> **Status:** Ready
+> **Status:** Complete
 > **Author:** Claude (planner, subagent)
 > **Parent:** 2610130420-kura-roadmap-nav.md
 > **Source:** Orchestrator slice "advisor"; user request "Complete the whole site."
 > **Related Projex:** 2610130449-kura-mock-def.md (Boundaries; Canvas gaps "Advisor: error state, spend-cap-reached state"; L3 advisor modes / badge copy) | 2610130815-kura-advisor-panel-plan.md (built the panel) | 2610130846-kura-advisor-panel-audit.md
+> **Log:** 2612262133-kura-advisor-completion-log.md
 > **Worktree:** Yes
+> **Completed:** 2026-12-26
+> **Walkthrough:** 2612262133-kura-advisor-completion-walkthrough.md
+> **Audit:** 2612262233-kura-advisor-completion-audit.md
 
 ---
 
@@ -35,15 +39,15 @@ Finish the advisor's states and connect it to the site: designed failure / limit
 
 ### Success Criteria
 
-- [ ] Each state in Step 5's table renders its stated copy + control; failed question can be resent with one click; partial answer stays visible
-- [ ] Gate blocks, refusals, bans, over-length never offer 重試 (a resend would add a strike)
-- [ ] Budget spent + a real backend: turn answered by Mock, HTTP 200, visible notice; gate, strikes, cooldown, rate limit, ban still apply. Mock as primary backend: never budget-limited
-- [ ] Badge explanation opens by click / tap / keyboard and states what the mode does
-- [ ] Reload in the same tab restores ≤10 turns; when the server no longer has the session, the next answer says so
-- [ ] `/advisor` opens full page on direct load and in-app; `/advisor?q=…` fills the composer, never sends
-- [ ] Listing / model page buttons open the panel with an editable, unsent prompt
-- [ ] Step 2's Mock table passes as Go tests; every price / count in a Mock reply comes from a tool result
-- [ ] `go vet ./... && go test ./... -race` green; gate, prompt and `TestGateWordingPinned` tests unmodified
+- [x] Each state in Step 5's table renders its stated copy + control; failed question can be resent with one click; partial answer stays visible
+- [x] Gate blocks, refusals, bans, over-length never offer 重試 (a resend would add a strike)
+- [x] Budget spent + a real backend: turn answered by Mock, HTTP 200, visible notice; gate, strikes, cooldown, rate limit, ban still apply. Mock as primary backend: never budget-limited
+- [x] Badge explanation opens by click / tap / keyboard and states what the mode does
+- [x] Reload in the same tab restores ≤10 turns; when the server no longer has the session, the next answer says so
+- [x] `/advisor` opens full page on direct load and in-app; `/advisor?q=…` fills the composer, never sends
+- [x] Listing / model page buttons open the panel with an editable, unsent prompt
+- [x] Step 2's Mock table passes as Go tests; every price / count in a Mock reply comes from a tool result
+- [x] `go vet ./... && go test ./... -race` green; gate, prompt and `TestGateWordingPinned` tests unmodified
 
 ### Out of Scope
 
@@ -370,14 +374,14 @@ Rules:
 ## Verification Plan
 
 ### Automated Checks
-- [ ] `gofmt -l internal cmd` empty; `go vet ./...`; `go test ./... -race`; `go test ./internal/advisor -run Mock -count=20`
-- [ ] `git diff <base> -- internal/advisor/gate.go internal/advisor/prompt.go internal/advisor/gate_test.go internal/advisor/gated_test.go` empty
-- [ ] `node --check` on changed JS
+- [x] `gofmt -l internal cmd` empty; `go vet ./...`; `go test ./... -race`; `go test ./internal/advisor -run Mock -count=20`
+- [x] `git diff <base> -- internal/advisor/gate.go internal/advisor/prompt.go internal/advisor/gate_test.go internal/advisor/gated_test.go` empty
+- [x] `node --check` on changed JS
 
 ### Manual Verification
-- [ ] Seeded DB + `-advisor mock`: full walk at 1280 / 375 × light / dark; also `--young` (資料不足 in price replies)
-- [ ] Budget path in a browser: a fake OpenAI Responses endpoint in the scratchpad via `OPENAI_BASE_URL` + dummy key, `-advisor openai -chat-daily 1`; turn 1 streamed, turn 2 notice + badge. Never point it at the environment's `ANTHROPIC_BASE_URL`
-- [ ] No console errors / CSP reports; contrast of new text ≥4.5:1 in both themes
+- [x] Seeded DB + `-advisor mock`: full walk at 1280 / 375 × light / dark; also `--young` (資料不足 in price replies)
+- [x] Budget path in a browser: a fake OpenAI Responses endpoint in the scratchpad via `OPENAI_BASE_URL` + dummy key, `-advisor openai -chat-daily 1`; turn 1 streamed, turn 2 notice + badge. Never point it at the environment's `ANTHROPIC_BASE_URL`
+- [x] No console errors / CSP reports; contrast of new text ≥4.5:1 in both themes
 
 ### Acceptance Criteria Validation
 

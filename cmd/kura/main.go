@@ -90,7 +90,7 @@ func main() {
 		fs.DurationVar(&c.judgeBudget, "judge-budget", 800*time.Millisecond, "longest wait for the gate's verdict before the turn fails open")
 		fs.IntVar(&c.chatRate, "chat-rate", 6, "chat turns per minute per client IP (0 = no limit)")
 		fs.IntVar(&c.chatBurst, "chat-burst", 3, "chat turns a client may send at once before -chat-rate applies")
-		fs.IntVar(&c.chatDaily, "chat-daily", 300, "chat turns per Taiwan calendar day across all clients (0 = no cap)")
+		fs.IntVar(&c.chatDaily, "chat-daily", 300, "chat turns per Taiwan calendar day across all clients (0 = no cap); past it the rule-based advisor answers")
 		fs.IntVar(&c.banAfter, "ban-after", 5, "gate-blocked chat turns from one client IP within an hour before it is banned (0 = no bans; needs -judge enforce)")
 		fs.DurationVar(&c.banFor, "ban-for", 12*time.Hour, "how long a banned client IP is refused chat")
 		fs.BoolVar(&c.trustProxy, "trust-proxy", false, "behind one reverse proxy (e.g. Railway): rate-limit and ban on the last X-Forwarded-For hop instead of the peer address")
@@ -261,6 +261,7 @@ func runServe(ctx context.Context, c config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	adv, budget := demoBehind(adv, tools, c.chatDaily)
 	if adv, err = gateAdvisor(adv, c, os.Getenv("TYPESAFE_API_KEY"), log); err != nil {
 		return err
 	}
@@ -268,11 +269,6 @@ func runServe(ctx context.Context, c config, log *slog.Logger) error {
 	if c.chatRate > 0 {
 		limiter = web.NewChatLimiter(c.chatRate, c.chatBurst)
 	}
-	var budget *web.TurnBudget
-	if c.chatDaily > 0 {
-		budget = web.NewTurnBudget(c.chatDaily)
-	}
-
 	var bans *web.Banlist
 	if c.banAfter > 0 {
 		if c.banFor <= 0 {
@@ -333,6 +329,17 @@ func newAdvisor(c config, tools *advisor.Tools, log *slog.Logger) (advisor.Advis
 		return &advisor.Mock{Tools: tools}, nil
 	}
 	return nil, fmt.Errorf("unknown -advisor %q (want auto, claude, openai or mock)", mode)
+}
+
+// demoBehind caps adv at daily turns and puts the rule-based advisor behind it
+// for the rest of the day. The mock as primary gets neither: it spends
+// nothing, so a cap would only turn shoppers away. Goes on before
+// gateAdvisor, so the stand-in's turns pass the same gate.
+func demoBehind(adv advisor.Advisor, tools *advisor.Tools, daily int) (advisor.Advisor, *web.TurnBudget) {
+	if daily <= 0 || advisor.BaseMode(adv) == "mock" {
+		return adv, nil
+	}
+	return &advisor.Switch{Primary: adv, Demo: &advisor.Mock{Tools: tools}}, web.NewTurnBudget(daily)
 }
 
 // gateAdvisor wraps adv in the Jev chat gate per -judge. auto turns the gate

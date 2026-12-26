@@ -12,17 +12,37 @@ const STEP = {
   get_listing: ["成色", "讀取商品詳情"],
 };
 
-// The prompt asks for 2–4 picks, but the offline mock lists up to six and a
-// model may cite more; a figure for every reference would bury the answer
-// under cards, so later references stay chips.
+// The prompt asks for 2–4 picks, but a model may cite more; a figure for every
+// reference would bury the answer under cards, so later references stay chips.
 const MAX_FIGURES = 4;
 const REF = /\[\[([a-z]+:[\w-]+)\]\]/g;
 const BULLET = /^\s*(?:[-*•]|\d+\.)\s+(.*)$/;
-const NET_ERR = "暫時無法載入資料，請稍後再試。";
 const CURSOR = `<span class="k-adv__cursor" aria-hidden="true"></span>`;
 // Only follow the stream when the reader is already near the end; someone
 // scrolled up to reread an earlier answer is not yanked back down.
 const PIN_SLACK = 120;
+
+const NET_ERR = "連不上顧問，請檢查網路後再試一次。";
+const SERVER_ERR = "顧問暫時無法回覆，請稍後再試。";
+const CUT = "回覆中斷了，上面是已經收到的部分。";
+const RELOADED = "重新整理頁面時，這則回覆中斷了。";
+const STOPPED = "已停止。這一則不會列入顧問的記憶。";
+const FORGOT = "顧問已經沒有前面對話的記錄（伺服器重新啟動或閒置過久），這一則會當成新的問題回答。需要的話，請把預算或型號再說一次。";
+const SWITCHED = "回答的方式換了，這一則會當成新的問題回答。需要的話，請把預算或型號再說一次。";
+const RESTORED = "這個分頁先前的對話。價格與在售狀態可能已經改變，以商品頁為準。";
+
+// Who answers when it is not an AI backend, by the server's demo value: the
+// line above the first answer of such a run, and the text behind the badge.
+const DEMO = {
+  rules: {
+    note: "示範模式：依規則搜尋，沒有經過 AI 分析。",
+    about: "這裡沒有接上 AI。顧問依你寫的品牌、包型、型號、預算和成色，用固定規則搜尋 Kura 目前的在售商品；商品、價格與行情和網站其他頁面是同一份資料。",
+  },
+  budget: {
+    note: "今天的 AI 回覆額度已經用完，這一則由示範模式依規則搜尋回答，沒有經過 AI 分析。",
+    about: "今天的 AI 回覆額度已經用完，台灣時間午夜後恢復。在那之前由示範模式依固定規則搜尋；商品、價格與行情和網站其他頁面是同一份資料，但沒有經過 AI 分析。",
+  },
+};
 
 const dock = document.querySelector("[data-adv-open]");
 const dlg = document.querySelector("dialog.k-adv");
@@ -31,16 +51,75 @@ const log = dlg.querySelector(".k-adv__log");
 const form = dlg.querySelector(".k-adv__form");
 const input = form.elements.q;
 const sendBtn = form.querySelector(".k-adv__send");
+const stopBtn = form.querySelector(".k-adv__stop");
+const lenLine = form.querySelector(".k-adv__len");
 const maxBtn = dlg.querySelector("[data-adv-max]");
+const newBtn = dlg.querySelector("[data-adv-new]");
+const badge = dlg.querySelector(".k-adv__demo");
+const badgeNote = dlg.querySelector(".k-adv__demonote");
+// What an empty conversation shows, kept to restore it for 新對話.
+const opening = [...log.children].map((n) => n.cloneNode(true));
 
-// One session per page load, not per browser tab (sessionStorage): after a
-// reload the panel starts empty, and a reused id would let the advisor answer
-// from earlier turns the user can no longer see.
-const session = crypto.randomUUID();
+// The conversation belongs to the browser tab (sessionStorage, as member.js):
+// a reload keeps it, a new tab starts empty. The server knows a session by its
+// id alone, so the id is only reused together with the turns it stands for —
+// an id without them would let the advisor answer from messages the shopper
+// can no longer see.
+//
+// A turn: { q, md, steps: [{ tool, summary }], listings, state, note, retry,
+// demo, fresh, prev }, state running | ok | partial | failed | stopped. note
+// is what went wrong; prev is the demo value of the turn before it.
+const KEY = "kura.adv";
+// The server keeps this many turns of a session (maxTurns); a longer stored
+// history would show turns the advisor has forgotten.
+const MAX_TURNS = 10;
+let conv = load();
 
-// Listings the tools returned, by id, for the page lifetime like the session:
-// a later answer may cite a listing an earlier turn found without the tools
-// returning it again, and its chip and figure still need the data.
+function load() {
+  const empty = { session: crypto.randomUUID(), turns: [] };
+  try {
+    const s = JSON.parse(sessionStorage.getItem(KEY));
+    if (s?.v !== 1 || typeof s.session !== "string" || !Array.isArray(s.turns)) return empty;
+    const turns = s.turns.filter((t) => typeof t?.q === "string" && typeof t.md === "string");
+    for (const t of turns) {
+      t.steps = Array.isArray(t.steps) ? t.steps.filter((x) => x?.summary) : [];
+      t.listings = Array.isArray(t.listings) ? t.listings.filter((it) => it?.id) : [];
+      if (t.state === "running") Object.assign(t, { state: t.md ? "partial" : "failed", note: RELOADED, retry: true });
+    }
+    return { session: s.session, turns };
+  } catch {
+    return empty;
+  }
+}
+
+// Storage can be blocked or full; the conversation then lives as long as the
+// page. Only the listings an answer cites are kept, without the price history
+// the panel does not draw.
+function save() {
+  const turns = conv.turns.slice(-MAX_TURNS).map((t) => ({
+    ...t,
+    listings: [...new Set([...t.md.matchAll(REF)].map((m) => m[1]))].flatMap((id) => {
+      const it = known.get(id);
+      return it ? [{ ...it, history: undefined }] : [];
+    }),
+  }));
+  for (;;) {
+    try {
+      if (!turns.length) sessionStorage.removeItem(KEY);
+      else sessionStorage.setItem(KEY, JSON.stringify({ v: 1, session: conv.session, turns }));
+      return;
+    } catch {
+      if (!turns.length) return;
+      turns.shift();
+    }
+  }
+}
+// A reload mid-answer keeps the text received so far.
+addEventListener("pagehide", () => { if (live) save(); });
+
+// Listings the tools returned, by id, for as long as the conversation: a later
+// answer may cite a listing an earlier turn found without the tools returning
+// it again, and its chip and figure still need the data.
 const known = new Map();
 
 // A narrow or touch screen opens the panel without the composer focused:
@@ -51,15 +130,24 @@ const known = new Map();
 const noComposerFocus = matchMedia("(max-width: 767px), (pointer: coarse)");
 const heading = dlg.querySelector(".k-adv__title h2");
 
-let busy = false;
+// The AbortController of the turn being answered, or null.
+let live = null;
 // Set while the panel closes for an in-app link: the router then focuses the
 // new page's heading, and the close handler must not pull focus back to the
 // dock — the close event is a queued task that can run after a quick render.
 let leaving = false;
+// What had focus when the panel opened, to give it back.
+let opener = null;
+// Opened by the /advisor route, so leaving that page closes it.
+let routed = false;
+let drawn = false;
 
 export function initAdvisor(overviewP) {
   overviewP.then((ov) => {
-    dlg.querySelector(".k-adv__demo").hidden = ov.advisor !== "mock";
+    maxRunes = ov.chat?.max_runes ?? 0;
+    // A turn may already have said who answers; it is newer than this.
+    if (!conv.turns.some((t) => t.live)) setDemo(ov.chat?.demo);
+    checkComposer();
   }).catch(() => {});
 }
 
@@ -70,20 +158,55 @@ function setFull(full) {
   maxBtn.title = label;
 }
 
-dock.addEventListener("click", () => {
-  setFull(false);
-  dlg.showModal();
+// openAdvisor shows the panel, full-page with full. A prompt fills the
+// composer and is never sent: the shopper sees and can edit what the advisor
+// will get, and a link to /advisor?q=… made by someone else cannot spend
+// turns, or earn this visitor a ban, by being opened.
+export function openAdvisor({ full = false, prompt = "", from = document.activeElement } = {}) {
+  if (!dlg.open) {
+    opener = from;
+    dlg.showModal();
+  }
+  setFull(full);
+  routed = location.pathname === "/advisor";
+  drawStored();
+  if (prompt) prefill(prompt);
   (noComposerFocus.matches ? heading : input).focus();
+}
+
+// closeRouted closes a panel /advisor opened, once another page is shown:
+// Back must not leave it covering that page. Focus goes to the page.
+export function closeRouted() {
+  if (!routed || !dlg.open) return;
+  leaving = true;
+  dlg.close();
+}
+
+// The last prefilled text. While it stands unedited a new one replaces it; the
+// shopper's own words are kept and the new prompt goes below them.
+let filled = "";
+function prefill(prompt) {
+  const own = input.value.trim() && input.value !== filled;
+  input.value = own ? `${input.value.trimEnd()}\n${prompt}` : prompt;
+  filled = own ? "" : prompt;
+  input.setSelectionRange(input.value.length, input.value.length);
+  checkComposer();
+}
+
+dock.addEventListener("click", () => openAdvisor());
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-adv-ask], [data-adv-full]");
+  if (b) openAdvisor({ full: b.hasAttribute("data-adv-full"), prompt: b.dataset.advAsk, from: b });
 });
 maxBtn.addEventListener("click", () => setFull(!dlg.classList.contains("is-full")));
 dlg.querySelector("[data-adv-close]").addEventListener("click", () => dlg.close());
 
-// Esc fires cancel → close, so every way out lands here. Reopening shows the
-// floating panel, as on the canvas.
+// Esc fires cancel → close, so every way out lands here. A turn being answered
+// goes on; reopening shows it.
 dlg.addEventListener("close", () => {
   setFull(false);
-  if (!leaving) dock.focus();
-  leaving = false;
+  if (!leaving) (opener?.isConnected && opener !== document.body ? opener : dock).focus();
+  leaving = routed = false;
 });
 
 // An in-app link inside the panel (chip, name, 看詳細) closes it so the page
@@ -99,113 +222,331 @@ dlg.addEventListener("click", (e) => {
   dlg.close();
 });
 
+badge.addEventListener("click", () => {
+  badgeNote.hidden = !badgeNote.hidden;
+  badge.setAttribute("aria-expanded", String(!badgeNote.hidden));
+});
+function setDemo(demo) {
+  const d = DEMO[demo];
+  badge.hidden = !d;
+  badgeNote.textContent = d?.about ?? "";
+  if (d) return;
+  badgeNote.hidden = true;
+  badge.setAttribute("aria-expanded", "false");
+}
+
+newBtn.addEventListener("click", () => {
+  live?.abort();
+  conv = { session: crypto.randomUUID(), turns: [] };
+  known.clear();
+  save();
+  log.replaceChildren(...opening.map((n) => n.cloneNode(true)));
+  newBtn.hidden = true;
+  setLive(null);
+  scroller.scrollTop = 0;
+  (noComposerFocus.matches ? heading : input).focus();
+});
+
 log.addEventListener("click", (e) => {
   const b = e.target.closest("[data-adv-prompt]");
   if (b) ask(b.textContent);
+  if (e.target.closest("[data-adv-retry]")) retry();
 });
+stopBtn.addEventListener("click", () => live?.abort());
 form.addEventListener("submit", (e) => {
   e.preventDefault();
-  ask(input.value);
+  if (!ask(input.value)) return;
+  input.value = filled = "";
+  checkComposer();
 });
 input.addEventListener("keydown", (e) => {
   // isComposing: Enter that confirms an IME candidate (注音, 倉頡) must not send.
+  // While a reply is running it does nothing: the shopper means to send, and
+  // must not stop the reply instead.
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     form.requestSubmit();
   }
 });
+input.addEventListener("input", checkComposer);
+
+// The server's message cap, 0 until the overview says it; the server refuses
+// over-long messages either way.
+let maxRunes = 0;
+// Until when the server refuses this client, by its own retry_after.
+let lockedUntil = 0;
+const locked = () => Date.now() < lockedUntil;
+// Code points, as Go counts runes: an emoji is one, not two.
+const over = (text) => (maxRunes ? [...text].length - maxRunes : 0);
+
+function checkComposer() {
+  const n = over(input.value.trim());
+  const show = maxRunes > 0 && n >= -maxRunes / 5;
+  lenLine.hidden = !show;
+  lenLine.classList.toggle("is-over", n > 0);
+  lenLine.textContent = !show ? "" : n > 0 ? `超過 ${num(n)} 字，請精簡後再送出` : `還可以輸入 ${num(-n)} 字`;
+  sendBtn.disabled = n > 0 || locked();
+}
+
+// setLive swaps 送出 and 停止 for the turn's length. Focus follows only from
+// the button being swapped out: elsewhere, the shopper has moved on.
+function setLive(ctl) {
+  live = ctl;
+  const [on, off] = ctl ? [stopBtn, sendBtn] : [sendBtn, stopBtn];
+  const had = document.activeElement === off;
+  on.hidden = false;
+  off.hidden = true;
+  checkComposer();
+  if (had) (on.disabled ? input : on).focus();
+}
 
 const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < PIN_SLACK;
 const toEnd = () => { scroller.scrollTop = scroller.scrollHeight; };
+// toStart shows a turn from its question, or the end when it all fits: an
+// answer that appears whole is read from its first line, not its last.
+const toStart = (el) => { scroller.scrollTop = el.user.offsetTop - 16; };
 
-async function ask(raw) {
-  const text = raw.trim();
-  if (!text || busy) return;
-  busy = true;
-  sendBtn.disabled = true;
-  input.value = "";
+// drawStored puts back the tab's conversation the first time the panel opens,
+// not when the page loads: its figures fetch photos and model data.
+function drawStored() {
+  if (drawn) return;
+  drawn = true;
+  if (!conv.turns.length) return;
   log.querySelector(".k-adv__prompts")?.remove();
+  log.insertAdjacentHTML("beforeend", `<p class="k-adv__note">${RESTORED}</p>`);
+  let el;
+  for (const t of conv.turns) {
+    for (const it of t.listings) known.set(it.id, it);
+    finish((el = addTurn(t)), t);
+  }
+  newBtn.hidden = false;
+  toStart(el);
+}
 
-  log.insertAdjacentHTML("beforeend", `<div class="k-adv__user">${esc(text)}</div>`);
+// addTurn appends a turn's elements and returns the ones that change.
+function addTurn(t) {
+  for (const b of log.querySelectorAll("[data-adv-retry]")) b.remove();
+  const user = document.createElement("div");
+  user.className = "k-adv__user";
+  user.textContent = t.q;
   const turn = document.createElement("div");
   turn.className = "k-adv__turn";
-  turn.innerHTML = `<ol class="k-adv__steps" aria-label="助手的進度" hidden></ol><div class="k-adv__answer" aria-live="polite" aria-busy="true">${CURSOR}</div>`;
-  log.append(turn);
-  const steps = turn.querySelector(".k-adv__steps");
-  const answer = turn.querySelector(".k-adv__answer");
-  toEnd();
+  turn.innerHTML = `<ol class="k-adv__steps" aria-label="助手的進度" hidden></ol><div class="k-adv__reply"><div class="k-adv__notes"></div><div class="k-adv__answer"></div></div>`;
+  log.append(user, turn);
+  const at = (c) => turn.querySelector(`.k-adv__${c}`);
+  return { user, turn, steps: at("steps"), reply: at("reply"), notes: at("notes"), answer: at("answer") };
+}
 
-  let md = "";
-  let errText = "";
+function drawSteps(el, t) {
+  const lines = t.steps.filter((s) => STEP[s.tool]);
+  el.hidden = !lines.length;
+  el.innerHTML = lines.map(({ tool, summary }) => {
+    const [who, doing] = STEP[tool];
+    return summary == null
+      ? `<li><span class="k-adv__who">${who}</span><span>${doing}⋯</span></li>`
+      : `<li class="is-done"><span class="k-adv__who">${who}</span><span>${esc(summary)}</span><span class="k-adv__ok" role="img" aria-label="完成">✓</span></li>`;
+  }).join("");
+}
+
+// drawNotes says who answers and whether the advisor lost the conversation.
+// The demo line opens each run of demo answers; repeated on every one it would
+// stop being read.
+function drawNotes(el, t) {
+  const lines = [];
+  if (DEMO[t.demo] && t.demo !== t.prev) lines.push(DEMO[t.demo].note);
+  const before = conv.turns.slice(0, conv.turns.indexOf(t));
+  if (t.fresh && before.some((x) => x.state === "ok")) lines.push((t.demo ?? "") === (t.prev ?? "") ? FORGOT : SWITCHED);
+  el.innerHTML = lines.map((l) => `<p class="k-adv__note">${l}</p>`).join("");
+  el.hidden = !lines.length;
+}
+
+// finish draws a turn's end state, live or restored. Figures render only here:
+// building them per text delta would refetch the position-bar data on every
+// chunk.
+function finish(el, t) {
+  drawSteps(el.steps, t);
+  drawNotes(el.notes, t);
+  el.answer.innerHTML = finalHTML(blocks(t.md, known), known);
+  if (t.note) {
+    const label = t.state === "stopped" ? "重新回答" : "重試";
+    el.reply.insertAdjacentHTML("beforeend", `<div class="k-adv__fail"><span>${esc(t.note)}</span>${
+      t.retry && t === conv.turns.at(-1) ? `<button type="button" class="k-adv__btn" data-adv-retry>${label}</button>` : ""
+    }</div>`);
+  }
+  fillPositions(el.answer);
+}
+
+// ask starts a turn and reports whether it did.
+function ask(raw) {
+  const text = raw.trim();
+  if (!text || live || locked() || over(text) > 0) return false;
+  const last = conv.turns.at(-1);
+  const t = { q: text, md: "", steps: [], state: "running", note: "", retry: false, prev: last ? last.demo ?? "" : null };
+  Object.defineProperty(t, "live", { value: true }); // not stored: only this page's turns saw the server
+  conv.turns.push(t);
+  const ctl = new AbortController();
+  const inLog = log.contains(document.activeElement);
+  log.querySelector(".k-adv__prompts")?.remove();
+  const el = addTurn(t);
+  setLive(ctl);
+  // The clicked prompt or 重試 is gone; keep the keyboard in the panel.
+  if (inLog && !log.contains(document.activeElement)) stopBtn.focus();
+  newBtn.hidden = false;
+  save();
+  answer(t, el, ctl);
+  return true;
+}
+
+// retry asks the newest turn's question again. A turn that got no text is
+// replaced; one that did stays, as the shopper may be reading it.
+function retry() {
+  const t = conv.turns.at(-1);
+  if (!t?.retry || live || locked()) return;
+  if (!t.md) {
+    conv.turns.pop();
+    log.lastElementChild.remove();
+    log.lastElementChild.remove();
+  }
+  ask(t.q);
+}
+
+async function answer(t, el, ctl) {
+  el.reply.setAttribute("aria-live", "polite");
+  el.reply.setAttribute("aria-busy", "true");
+  el.answer.innerHTML = CURSOR;
+  toEnd();
+  let prompts = [];
+  let done = false;
+  let wait = 0;
+  // Leaving the page fails the stream before the page is gone, and the turn is
+  // then stored: without this it would come back blamed on the network.
+  let gone = false;
+  const going = () => { gone = true; };
+  addEventListener("beforeunload", going);
   try {
-    for await (const ev of events(text)) {
+    for await (const ev of events(t.q, ctl.signal)) {
       const pinned = nearBottom();
       switch (ev.type) {
+        case "session":
+          t.demo = ev.demo ?? "";
+          t.fresh = !!ev.fresh;
+          setDemo(t.demo);
+          drawNotes(el.notes, t);
+          break;
         case "text":
-          md += ev.text;
-          answer.innerHTML = streamingHTML(blocks(md, known));
+          t.md += ev.text;
+          el.answer.innerHTML = streamingHTML(blocks(t.md, known));
           break;
-        case "tool_call": {
-          const step = STEP[ev.tool];
-          if (!step) break;
-          steps.hidden = false;
-          steps.insertAdjacentHTML("beforeend", `<li data-tool="${esc(ev.tool)}"><span class="k-adv__who">${step[0]}</span><span>${step[1]}⋯</span></li>`);
+        case "tool_call":
+          t.steps.push({ tool: ev.tool, summary: null });
+          drawSteps(el.steps, t);
           break;
-        }
         case "tool_result": {
-          const li = [...steps.querySelectorAll("li:not(.is-done)")].filter((l) => l.dataset.tool === ev.tool).pop();
-          if (!li) break;
+          const i = t.steps.findLastIndex((s) => s.tool === ev.tool && s.summary == null);
+          if (i < 0) break;
           // A failed call goes back to the model, which retries; its raw
           // error is model-facing English, so the line goes rather than shows.
-          if (ev.is_error) {
-            li.remove();
-            steps.hidden = !steps.children.length;
-            break;
-          }
-          li.lastElementChild.textContent = ev.summary;
-          li.insertAdjacentHTML("beforeend", `<span class="k-adv__ok" aria-label="完成">✓</span>`);
-          li.classList.add("is-done");
+          if (ev.is_error) t.steps.splice(i, 1);
+          else t.steps[i].summary = ev.summary;
+          drawSteps(el.steps, t);
           break;
         }
         case "listings":
           for (const it of ev.listings ?? []) known.set(it.id, it);
           break;
+        case "suggest":
+          prompts = ev.prompts ?? [];
+          break;
         case "error":
-          errText = ev.text;
+          t.note = ev.text;
+          t.retry = !!ev.retry;
+          break;
+        case "done":
+          done = true;
           break;
       }
       if (pinned) toEnd();
     }
+    // The server always ends with done; a stream without it was cut off.
+    if (!done && !t.note) throw new Error("chat: stream ended early");
   } catch (err) {
-    console.warn(err);
-    errText ||= err.shopper || NET_ERR;
-  } finally {
-    const pinned = nearBottom();
-    // Figures render once, here: building them per text delta would refetch
-    // the position-bar data on every chunk.
-    answer.innerHTML = finalHTML(blocks(md, known), known);
-    answer.removeAttribute("aria-busy");
-    if (errText) answer.insertAdjacentHTML("beforeend", `<p class="k-adv__err">${esc(errText)}</p>`);
-    fillPositions(answer);
-    busy = false;
-    sendBtn.disabled = false;
-    if (pinned) toEnd();
+    if (ctl.signal.aborted) {
+      Object.assign(t, { note: STOPPED, retry: true });
+    } else if (err.refusal) {
+      wait = err.refusal.wait;
+      Object.assign(t, { note: err.refusal.text, retry: err.refusal.retry });
+      if (err.refusal.code === "too_long" && !input.value.trim()) input.value = t.q;
+    } else if (!t.note) {
+      console.warn(err);
+      Object.assign(t, { note: gone ? RELOADED : t.md ? CUT : NET_ERR, retry: true });
+    }
   }
+  removeEventListener("beforeunload", going);
+  // 新對話 dropped this turn while it ran.
+  if (!conv.turns.includes(t)) return;
+
+  t.state = ctl.signal.aborted && t.note === STOPPED ? "stopped" : !t.note ? "ok" : t.md ? "partial" : "failed";
+  t.steps = t.steps.filter((s) => s.summary != null);
+  const pinned = nearBottom();
+  if (wait) lockedUntil = Date.now() + wait * 1000;
+  finish(el, t);
+  if (wait) countdown(el, t, wait);
+  if (prompts.length && t.state === "ok") {
+    log.insertAdjacentHTML("beforeend", `<div class="k-adv__prompts">${prompts.map((p) => `<button type="button" data-adv-prompt>${esc(p)}</button>`).join("")}</div>`);
+  }
+  el.reply.removeAttribute("aria-busy");
+  setLive(null);
+  save();
+  // The rule-based advisor answers in one piece; an AI answer was followed as
+  // it streamed, and jumping back to its start would lose the reader's place.
+  if (pinned) t.demo ? toStart(el) : toEnd();
 }
 
-// events streams POST /api/chat's server-sent events as parsed objects.
-async function* events(message) {
+// countdown unlocks the composer when the server's wait is over. A rate limit
+// (t.retry) shows the seconds left; a ban's hours are in its text already. The
+// ticking number is hidden from assistive tech: this is a live region, and
+// each second would be read out.
+function countdown(el, t, wait) {
+  const line = el.reply.querySelector(".k-adv__fail span");
+  const btn = el.reply.querySelector("[data-adv-retry]");
+  if (btn) btn.disabled = true;
+  const tick = () => {
+    const left = Math.ceil((lockedUntil - Date.now()) / 1000);
+    if (left > 0) {
+      if (t.retry) line.firstChild.textContent = `訊息送得太快了，${left} 秒後可以再送一次。`;
+      return;
+    }
+    clearInterval(timer);
+    checkComposer();
+    if (!t.retry) return;
+    line.textContent = "可以再送一次了。";
+    if (btn) btn.disabled = false;
+  };
+  const timer = setInterval(tick, 500);
+  if (t.retry) line.innerHTML = `<span aria-hidden="true"></span><span class="k-sr">${esc(t.note)}</span>`;
+  tick();
+}
+
+// events streams POST /api/chat's server-sent events as parsed objects. A
+// refusal before the stream throws an error whose refusal says what to show
+// and whether, and in how many seconds, asking again can work.
+async function* events(message, signal) {
   const r = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session, message }),
+    body: JSON.stringify({ session: conv.session, message }),
+    signal,
   });
   if (!r.ok || !r.body) {
-    // Refusals before the stream (rate limit, over-long message, ban) carry a
-    // shopper-facing line in {"error": …}.
-    const err = new Error(`chat: HTTP ${r.status}`);
-    if (r.status === 429 || r.status === 400 || r.status === 403) err.shopper = (await r.json().catch(() => null))?.error;
-    throw err;
+    const { code, error, retry_after: wait = 0 } = (await r.json().catch(() => null)) ?? {};
+    const refusal = { code, text: SERVER_ERR, retry: true, wait: 0 };
+    // Any code but bad_request comes with a line written for the shopper.
+    if (code && code !== "bad_request") {
+      const limited = code === "rate_limited";
+      const text = /[。！？]$/.test(error) ? error : `${error}。`;
+      Object.assign(refusal, { text: code === "banned" ? `${text}網站其他頁面照常可以使用。` : text, retry: limited, wait: limited ? Math.max(wait, 1) : wait });
+    }
+    throw Object.assign(new Error(`chat: HTTP ${r.status}`), { refusal });
   }
   const reader = r.body.getReader();
   const dec = new TextDecoder();

@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -50,7 +51,9 @@ type Server struct {
 	BaseCtx  context.Context
 	// ChatLimit rate-limits POST /api/chat per client IP; nil = no limit.
 	ChatLimit *ChatLimiter
-	// Budget caps chat turns per day across all clients; nil = no cap.
+	// Budget caps AI-answered chat turns per day across all clients; past it
+	// an advisor with a stand-in (advisor.Switch) answers by rule, any other
+	// refuses. nil = no cap.
 	Budget *TurnBudget
 	// Bans refuses POST /api/chat from an IP whose turns the gate keeps
 	// blocking; nil = no bans. Only blocks the gate enforces count.
@@ -403,6 +406,7 @@ func (s *Server) overview(r *http.Request) (any, int, error) {
 	}
 	return map[string]any{
 		"overview": s.Radar.Overview(), "fx": s.FX.Current(), "advisor": advisor.BaseMode(s.Advisor),
+		"chat": map[string]any{"max_runes": maxChatRunes, "demo": s.chatDemo()},
 		"runs": runs, "crawling": s.crawling.Load(), "can_crawl": s.Crawl != nil && !s.NoCrawlAPI,
 		"updated_at": timeOrNil(lastRead), // the footer's 資料更新於
 		"brands":     brands, "categories": cats,
@@ -532,11 +536,34 @@ func (s *Server) runExclusive(ctx context.Context, name string, f func(context.C
 // classifier call or an advisor turn.
 const maxChatRunes = 1000
 
-// chatError writes a JSON error whose text the panel shows to the shopper.
-func chatError(w http.ResponseWriter, code int, msg string) {
+// chatError refuses a turn before the stream starts. msg is what the panel
+// shows the shopper; code is what it branches on, so a reworded msg changes
+// nothing there. wait > 0 says when a turn can work again.
+func chatError(w http.ResponseWriter, status int, code, msg string, wait time.Duration) {
+	body := map[string]any{"error": msg, "code": code}
+	if wait > 0 {
+		secs := int(math.Ceil(wait.Seconds()))
+		body["retry_after"] = secs
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(body)
+}
+
+// chatDemo says why the next chat turn would not be answered by an AI
+// backend: "rules", none is configured; "budget", today's turns are spent and
+// the rule-based stand-in takes over; "" when an AI backend answers.
+func (s *Server) chatDemo() string {
+	switch {
+	case s.Advisor == nil:
+		return ""
+	case advisor.BaseMode(s.Advisor) == "mock":
+		return "rules"
+	case s.Budget != nil && s.Budget.Spent() && advisor.HasDemo(s.Advisor):
+		return "budget"
+	}
+	return ""
 }
 
 // chat streams advisor events as Server-Sent Events.
@@ -545,14 +572,14 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if s.Bans != nil {
 		if left, banned := s.Bans.Banned(ip); banned {
 			s.Log.Info("chat banned")
-			w.Header().Set("Retry-After", strconv.Itoa(int(left.Seconds())+1))
-			chatError(w, http.StatusForbidden, advisor.BannedText(left))
+			// A second past the end, so a client that waits it out is not early.
+			chatError(w, http.StatusForbidden, "banned", advisor.BannedText(left), left+time.Second)
 			return
 		}
 	}
 	if s.ChatLimit != nil && !s.ChatLimit.Allow(ip) {
 		s.Log.Info("chat rate limited")
-		chatError(w, http.StatusTooManyRequests, "目前詢問的人較多，請稍後再試")
+		chatError(w, http.StatusTooManyRequests, "rate_limited", "訊息送得太快了，請稍等一下再試", s.ChatLimit.Wait(ip))
 		return
 	}
 	var req struct {
@@ -564,21 +591,24 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 		// A huge paste trips the byte cap before the rune cap; the shopper
 		// gets the same length message rather than the malformed-request one.
-		chatError(w, http.StatusBadRequest, tooLong)
+		chatError(w, http.StatusBadRequest, "too_long", tooLong, 0)
 		return
 	}
 	if err != nil || strings.TrimSpace(req.Message) == "" || req.Session == "" {
-		chatError(w, http.StatusBadRequest, "session and message are required")
+		chatError(w, http.StatusBadRequest, "bad_request", "session and message are required", 0)
 		return
 	}
 	if utf8.RuneCountInString(req.Message) > maxChatRunes {
-		chatError(w, http.StatusBadRequest, tooLong)
+		chatError(w, http.StatusBadRequest, "too_long", tooLong, 0)
 		return
 	}
-	// Taken last, so a malformed request never spends the day's budget.
-	if s.Budget != nil && !s.Budget.Take() {
+	// Taken last, so a malformed request never spends the day's budget. Past
+	// the budget the rule-based stand-in answers, still behind the gate and
+	// the per-client limits above.
+	budgetSpent := s.Budget != nil && !s.Budget.Take()
+	if budgetSpent && !advisor.HasDemo(s.Advisor) {
 		s.Log.Warn("chat daily budget spent")
-		chatError(w, http.StatusServiceUnavailable, "顧問今天的服務量已滿，請明天再來")
+		chatError(w, http.StatusServiceUnavailable, "budget", "顧問今天的服務量已滿，請明天再來", 0)
 		return
 	}
 	if err := s.Radar.Refresh(r.Context()); err != nil {
@@ -611,11 +641,22 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			return s.Bans.ban
 		})
 	}
+	// Before the advisor runs, not as its first event: the gate holds those
+	// until its verdict, and the panel should show at once who is answering.
+	opening := advisor.Event{Type: "session", Fresh: !advisor.Remembers(s.Advisor, req.Session, budgetSpent)}
+	switch {
+	case budgetSpent:
+		opening.Demo = "budget"
+		ctx = advisor.WithDemo(ctx)
+	case advisor.BaseMode(s.Advisor) == "mock":
+		opening.Demo = "rules"
+	}
+	emit(opening)
 	start := time.Now()
 	if err := s.Advisor.Chat(ctx, req.Session, req.Message, emit); err != nil {
 		s.Log.Warn("advisor", "err", err)
-		emit(advisor.Event{Type: "error", Text: advisor.Public(err)})
+		emit(advisor.Event{Type: "error", Text: advisor.Public(err), Retry: advisor.Retryable(err)})
 	}
 	emit(advisor.Event{Type: "done"})
-	s.Log.Info("chat", "mode", s.Advisor.Mode(), "took", time.Since(start).Round(time.Millisecond))
+	s.Log.Info("chat", "mode", s.Advisor.Mode(), "demo", opening.Demo, "took", time.Since(start).Round(time.Millisecond))
 }

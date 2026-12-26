@@ -112,14 +112,15 @@
 <dialog class="k-adv" aria-label="Kura 顧問">
   <header class="k-adv__head"><div class="k-adv__in k-adv__bar">
     <span class="k-adv__seal k-adv__seal--lg" aria-hidden="true">蔵</span>
-    <div class="k-adv__title"><h2 tabindex="-1">Kura 顧問</h2><span class="k-adv__demo" title="未設定 API 金鑰，顧問以範例資料回答" hidden>示範模式</span></div>
+    <div class="k-adv__title"><h2 tabindex="-1">Kura 顧問</h2><button type="button" class="k-adv__demo" aria-expanded="false" aria-controls="k-adv-demo" hidden>示範模式</button></div>
     <span class="k-adv__sp"></span>
+    <button type="button" class="k-adv__new" data-adv-new hidden>新對話</button>
     <button type="button" class="k-adv__icon" data-adv-max aria-label="放大成整頁" title="放大成整頁">
       <svg class="k-adv__expand" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"></path></svg>
       <svg class="k-adv__shrink" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M13.5 6.5h-4v-4M9.5 6.5 14 2M2.5 9.5h4v4M6.5 9.5 2 14"></path></svg>
     </button>
     <button type="button" class="k-adv__icon" data-adv-close aria-label="關閉顧問" title="關閉"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"></path></svg></button>
-  </div></header>
+  </div><div class="k-adv__in"><p id="k-adv-demo" class="k-adv__demonote" hidden></p></div></header>
   <div class="k-adv__body"><div class="k-adv__in k-adv__log">
     <p class="k-adv__intro">你好。跟我說說你想要的包：預算、什麼場合用、喜歡哪個牌子都可以。我會請助手們去店裡翻一翻，挑幾件給你，說清楚好在哪、要注意什麼。</p>
     <div class="k-adv__prompts">
@@ -131,10 +132,12 @@
   </div></div>
   <form class="k-adv__form"><div class="k-adv__in">
     <div class="k-adv__row">
-      <label class="k-adv__field"><span class="k-sr">問顧問</span><textarea name="q" rows="2" placeholder="想找什麼樣的包？"></textarea></label>
+      <label class="k-adv__field"><span class="k-sr">問顧問</span><textarea name="q" rows="2" aria-describedby="k-adv-len" placeholder="想找什麼樣的包？"></textarea></label>
       <button type="submit" class="k-adv__send" aria-label="送出"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"></path></svg></button>
+      <button type="button" class="k-adv__stop" aria-label="停止回覆" title="停止回覆" hidden><svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="1.5"></rect></svg></button>
     </div>
     <p class="k-adv__hint">Enter 送出 · Shift+Enter 換行</p>
+    <p class="k-adv__len" id="k-adv-len" hidden></p>
   </div></form>
 </dialog>
 </body>

@@ -7,8 +7,9 @@ import { renderModels } from "./models.js";
 import { renderMethodology } from "./pages.js";
 import { renderAbout, renderContact, renderFAQ, renderPrivacy, renderTerms } from "./info.js";
 import { renderPipeline } from "./pipeline.js";
-import { go, keepViewState, markRendered, moved, rememberScroll, setRenderer, viewShown } from "./nav.js";
-import { initAdvisor } from "./advisor.js";
+import { renderAdvisor } from "./advisorpage.js";
+import { go, keepViewState, markRendered, moved, rememberScroll, replaceURL, setRenderer, viewShown } from "./nav.js";
+import { closeRouted, initAdvisor, openAdvisor } from "./advisor.js";
 import { initNotify } from "./notify.js";
 import { initAccount } from "./account.js";
 import { renderWatchlist } from "./watchlist.js";
@@ -28,6 +29,7 @@ const routes = [
   [/^\/models$/, renderModels, "型號目錄 · Kura 蔵"],
   [/^\/listing\/([^/]+)$/, renderDetail, "商品頁 · Kura 蔵"],
   [/^\/model\/([^/]+)\/([^/]+)$/, renderModel, "型號頁 · Kura 蔵"],
+  [/^\/advisor$/, renderAdvisor, "找包顧問 · Kura 蔵"],
   [/^\/methodology$/, renderMethodology, "行情怎麼算 · Kura 蔵"],
   [/^\/watchlist$/, renderWatchlist, "追蹤清單 · Kura 蔵"],
   [/^\/settings$/, renderSettings, "通知設定 · Kura 蔵"],
@@ -132,8 +134,22 @@ async function render() {
     document.title = title;
     markFooter();
     viewShown(key, mine > 1);
+    const asks = route?.[1] === renderAdvisor;
+    // First, or the open dialog keeps focusView from reaching the page.
+    if (!asks) closeRouted();
     if (mine > 1) focusView();
+    if (asks) askFromURL();
   }
+}
+
+// Opens the advisor for /advisor. Called by the router rather than the view,
+// so a render a newer navigation overtook cannot open it. ?q= fills the
+// composer once and then leaves the URL: a reload would put back a question
+// the visitor has already sent or changed.
+function askFromURL() {
+  const q = new URLSearchParams(location.search).get("q")?.trim() ?? "";
+  if (location.search) replaceURL("/advisor");
+  openAdvisor({ full: true, prompt: q });
 }
 
 // Paths the server answers with their own files, not the shell: intercepting
@@ -152,8 +168,8 @@ document.addEventListener("click", (e) => {
   go(url.pathname + url.search + url.hash);
 });
 
-// The header search opens Browse in-app. A native GET would reload the page
-// and drop the advisor conversation, which lives only in memory; the form
+// The header search opens Browse in-app. A native GET would reload the page,
+// flash it, and cut off an advisor reply still being written; the form
 // keeps action="/browse" so it still works before this module runs. A search
 // starts a fresh Browse state.
 document.addEventListener("submit", (e) => {

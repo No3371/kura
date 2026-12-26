@@ -254,6 +254,8 @@ body { margin: 0; background: var(--k-paper); color: var(--k-ink); font-family: 
 .k-method__dl dt { min-width: 0; }
 .k-method__dl dd { margin: 0; font-size: 15px; line-height: 1.7; color: var(--k-ink-2); }
 .k-method__ja { display: block; font-family: var(--k-font-ja); font-size: 13px; color: var(--k-ink-3); }
+.k-advpage__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 22px; margin-top: 28px; font-size: 15px; }
+.k-advpage__acts .k-link { color: var(--k-ink); }
 /* 資料管線 — a .k-method page; its tables also carry .k-dist__table */
 .k-pipe { max-width: 1080px; }
 .k-pipe__cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
@@ -672,7 +674,10 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
 .k-adv__title h2 { margin: 0; font-family: var(--k-font-display); font-weight: 400; font-size: 18px; white-space: nowrap; }
 /* Focused on open on phones as a start point, not a control: no ring. */
 .k-adv__title h2:focus { outline: none; }
-.k-adv__demo { font-size: 11px; color: var(--k-ink-2); border: 1px dashed var(--k-rule-strong); padding: 0 7px; border-radius: 999px; }
+.k-adv__demo { font: inherit; font-size: 11px; line-height: 22px; color: var(--k-ink-2); background: transparent; border: 1px dashed var(--k-rule-strong); padding: 0 8px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.k-adv__demo[aria-expanded="true"] { border-style: solid; color: var(--k-ink); }
+.k-adv__demonote { margin: 10px 8px 0 0; font-size: 13px; line-height: 1.7; color: var(--k-ink-2); }
+.k-adv__new { flex: none; min-height: 36px; padding: 0 8px; border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--k-ink-2); cursor: pointer; border-radius: 2px; white-space: nowrap; }
 .k-adv__sp { flex: 1; }
 .k-adv__icon { flex: none; width: 36px; height: 36px; padding: 0; border: 0; background: transparent; color: var(--k-ink-2); display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 2px; }
 .k-adv__shrink, .k-adv.is-full .k-adv__expand { display: none; }
@@ -702,7 +707,11 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
 .k-adv__cursor { display: inline-block; width: 2px; height: 1.1em; background: var(--k-ink); vertical-align: -3px; margin-left: 2px; animation: k-blink 1s steps(1) infinite; }
 @keyframes k-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .k-adv__cursor { animation: none; } }
-.k-adv__err { margin: 0; color: var(--k-ink-2); }
+.k-adv__answer:empty { display: none; }
+.k-adv__reply { display: flex; flex-direction: column; gap: 14px; }
+.k-adv__note { margin: 0; padding-left: 12px; border-left: 2px solid var(--k-rule-strong); font-size: 13px; line-height: 1.7; color: var(--k-ink-2); }
+.k-adv__fail { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-size: 14px; line-height: 1.7; color: var(--k-ink-2); }
+.k-adv__btn:disabled { opacity: .5; cursor: default; }
 /* Each recommendation is a card, so where one listing ends and the next
    begins reads at a glance when an answer names several. The answer is the
    size container: the floating and full panels lay the card out photo-left,
@@ -779,9 +788,15 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
 .k-adv__row { display: flex; gap: 8px; align-items: flex-end; }
 .k-adv__field { flex: 1 1 auto; display: flex; }
 .k-adv__field textarea { flex: 1 1 auto; resize: none; font: inherit; font-size: 15px; line-height: 1.5; color: var(--k-ink); background: var(--k-paper); border: 1px solid var(--k-rule-strong); border-radius: 2px; padding: 8px 10px; box-sizing: border-box; }
+/* A prefilled question grows the box to stay readable; without field-sizing it scrolls in two rows. */
+.k-adv__field textarea { field-sizing: content; min-height: calc(3em + 18px); max-height: 9em; min-width: 0; }
 .k-adv__send { flex: none; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--k-accent); color: var(--k-on-accent); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .k-adv__send:disabled { opacity: .5; cursor: default; }
+.k-adv__send[hidden], .k-adv__stop[hidden] { display: none; }
+.k-adv__stop { flex: none; width: 44px; height: 44px; padding: 0; border: 1px solid var(--k-ink-2); border-radius: 50%; background: transparent; color: var(--k-ink); display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .k-adv__hint { margin: 6px 0 0; font-size: 12px; color: var(--k-ink-3); }
+.k-adv__len { margin: 6px 0 0; font-size: 12px; color: var(--k-ink-2); font-variant-numeric: tabular-nums; }
+.k-adv__len.is-over { color: var(--k-accent-ink); }
 
 /* 768–1023 has no artboard: three columns keep cards readable. */
 @media (max-width: 1023px) {
@@ -885,6 +900,8 @@ html:has(.k-adv.is-full[open]) { overflow: hidden; }
   .k-detail__col { padding-top: 40px; }
   .k-specs { grid-template-columns: 1fr; }
   .k-adv-dock { bottom: 16px; }
+  .k-adv__bar { gap: 8px; }
+  .k-adv__new { padding: 0 2px; }
   .k-adv:not(.is-full) { left: 8px; right: 8px; bottom: 8px; transform: none; width: auto; height: min(600px, 100dvh - 16px); }
   .k-adv__ticks .k-adv__medlabel { display: none; }
   .k-adv__medrow { display: block; }

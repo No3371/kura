@@ -103,10 +103,15 @@ function actionsHTML(it, sold) {
   const track = sold
     ? ""
     : `<button type="button" class="k-dtrack" data-track="${esc(it.id)}" aria-pressed="${on}">${HEART}<span data-track-text>${on ? "追蹤中" : "追蹤這件"}</span></button>`;
+  const name = `${it.brand} ${it.model_name || it.title}（商品編號 ${it.id}）`;
+  const prompt = sold
+    ? `${name}已經售出，有沒有類似的在售商品？`
+    : `想了解這件 ${name}：價格合理嗎？有什麼要注意的？`;
+  const ask = `<button type="button" class="k-dtrack" data-adv-ask="${esc(prompt)}">問顧問這件</button>`;
   const fine = sold
     ? `Kura 不販售商品。購買、付款與寄送都在 ${shop} 完成。`
     : `追蹤後，降價或售出時會通知你。<br>Kura 不販售商品。購買、付款與寄送都在 ${shop} 完成。`;
-  return `<div class="k-detail__actions">${cta}${track}</div><p class="k-detail__fine">${fine}</p>`;
+  return `<div class="k-detail__actions">${cta}${track}${ask}</div><p class="k-detail__fine">${fine}</p>`;
 }
 
 // 鑑定卡: the shop's own grade, its definition, and where it sits on the shop's

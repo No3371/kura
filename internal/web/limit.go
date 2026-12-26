@@ -42,10 +42,7 @@ func NewChatLimiter(perMinute, burst int) *ChatLimiter {
 func (l *ChatLimiter) Allow(client string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := time.Now()
-	if l.now != nil {
-		now = l.now()
-	}
+	now := clockNow(l.now)
 	b, ok := l.clients[client]
 	if !ok {
 		if len(l.clients) >= sweepAt && now.Sub(l.swept) > time.Minute {
@@ -61,6 +58,30 @@ func (l *ChatLimiter) Allow(client string) bool {
 	}
 	b.tokens--
 	return true
+}
+
+// Wait is how long until client's bucket holds a turn again; 0 if it does now.
+// It takes nothing.
+func (l *ChatLimiter) Wait(client string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.clients[client]
+	if !ok {
+		return 0
+	}
+	tokens := b.tokens + clockNow(l.now).Sub(b.at).Seconds()*l.rate
+	if tokens >= 1 {
+		return 0
+	}
+	return time.Duration((1 - tokens) / l.rate * float64(time.Second))
+}
+
+// clockNow reads a test clock when one is set.
+func clockNow(now func() time.Time) time.Time {
+	if now != nil {
+		return now()
+	}
+	return time.Now()
 }
 
 // sweep drops buckets that have refilled: a full bucket and a missing one
@@ -95,18 +116,26 @@ func NewTurnBudget(perDay int) *TurnBudget {
 func (b *TurnBudget) Take() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	now := time.Now()
-	if b.now != nil {
-		now = b.now()
-	}
-	if day := now.In(taipei).Format(time.DateOnly); day != b.day {
-		b.day, b.used = day, 0
-	}
-	if b.used >= b.max {
+	if b.spent() {
 		return false
 	}
 	b.used++
 	return true
+}
+
+// Spent reports whether today's budget is used up, taking nothing.
+func (b *TurnBudget) Spent() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.spent()
+}
+
+// spent starts a new count when the Taiwan calendar day has changed.
+func (b *TurnBudget) spent() bool {
+	if day := clockNow(b.now).In(taipei).Format(time.DateOnly); day != b.day {
+		b.day, b.used = day, 0
+	}
+	return b.used >= b.max
 }
 
 // clientIP is the key the limiter and the ban list use. Behind a proxy

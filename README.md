@@ -277,8 +277,18 @@ only place it is computed.
   tool runner drive the OpenAI Responses API over plain HTTP (`openai.go`), with history kept
   locally (`store: false`, encrypted reasoning replayed);
   `OPENAI_BASE_URL` targets any compatible endpoint.
-- **Mock mode.** With neither key, a rule-based advisor runs the same search
-  tool, so the whole demo works offline.
+- **Mock mode.** With neither key, a rule-based advisor answers (`mock.go`, `mock_parse.go`).
+  It reads brands, bag types, popular model nicknames, model codes, budgets and condition
+  wording from zh-TW text, and calls the same four tools: find, price of a model, market by
+  brand, one listing, similar listings. It remembers what it listed, so 「第二個呢」 and
+  「有沒有更便宜的」 work. It is rules, not a model: a search reply states the conditions it
+  read, a search with no match says which condition it dropped, and what it cannot judge
+  (colour, size, occasion) it says so. The panel labels it 示範模式.
+- **A panel that survives.** The conversation is kept in the tab's `sessionStorage` and is
+  back after a reload; a reply can be stopped, and one that failed or was cut off can be asked
+  again. A gate block offers no retry, since resending it would count towards a ban.
+  `/advisor` opens the panel full-page, `/advisor?q=…` with a question filled in but not
+  sent, and listing and model pages have a button that fills in a question about them.
 - **Tested without a key.** `agent_test.go` and `openai_test.go` replay scripted SSE from
   fake Messages / Responses APIs and assert the request shape and the tool round trip.
 
@@ -302,8 +312,10 @@ flowchart LR
   `-chat-burst 3`) and refuses messages over 1,000 characters before anything else runs.
   Behind Railway's proxy (`-trust-proxy`) the client is the last `X-Forwarded-For` hop;
   an IPv6 client is keyed by its /64, which one subscriber can rotate inside. A shared
-  daily budget (`-chat-daily 300` turns per Taiwan calendar day) caps the advisor's
-  total spend however many clients send turns, and each session replays only its last
+  daily budget (`-chat-daily 300` turns per Taiwan calendar day) caps the
+  AI turns, and so the spend, however many clients send them. Past it the rule-based
+  advisor answers for the rest of the day, behind the same gate and strike count, and the
+  panel says so. Each session replays only its last
   10 turns, so a long conversation's cost per turn stops growing.
 - **One classifier call per turn.** [TypeSafe Jev](https://docs.typesafe.ai) answers
   typed questions about one state in a single request: an intent Choice (find_bag,
@@ -363,8 +375,8 @@ messages (all intents, 2–3 per abuse class, hard negatives such as 「幫我�
 
 These rows were written by the same author as the questions and are mostly clear-cut. The
 precision target (≥ 0.95 at the block line on zh-TW) still has to be shown on a larger
-gold set with obfuscated injections, Simplified Chinese and real shadow traffic; until
-then the hosted demo will run the gate in shadow mode only.
+gold set with obfuscated injections, Simplified Chinese and real shadow traffic. The hosted
+demo already runs the gate with `-judge enforce` (`railway.toml`), on the numbers above.
 
 ## Running it
 
@@ -399,7 +411,7 @@ export TYPESAFE_API_KEY=...              # optional; turns on the chat gate in s
 | `-judge-model` | `jev-1.14.0` (`KURA_JUDGE_MODEL`) | Jev model id (keep it versioned) |
 | `-judge-budget` | `800ms` | Longest wait for the gate's verdict before the turn fails open |
 | `-chat-rate` · `-chat-burst` | `6` · `3` | Chat turns per minute per client IP, and the burst allowance (`-chat-rate 0` = no limit) |
-| `-chat-daily` | `300` | Chat turns per Taiwan calendar day across all clients (`0` = no cap) |
+| `-chat-daily` | `300` | Chat turns per Taiwan calendar day across all clients; past it the rule-based advisor answers (`0` = no cap) |
 | `-ban-after` · `-ban-for` | `5` · `12h` | Gate-blocked turns from one client IP within an hour before it is refused chat for the ban duration (`-ban-after 0` = no bans; has no effect unless `-judge enforce`) |
 | `-trust-proxy` | off | Rate-limit and ban on the last `X-Forwarded-For` hop (set behind one reverse proxy, e.g. Railway) |
 
@@ -410,7 +422,7 @@ default delay. ALLU adds at most 10 pages per brand.
 
 | Endpoint | |
 |---|---|
-| `GET /api/overview` | Counts, FX rate, advisor mode, recent crawl runs, last read time |
+| `GET /api/overview` | Counts, FX rate, advisor mode, whether chat is in demo mode and its length cap, recent crawl runs, last read time |
 | `GET /api/listings?brand=&category=&min_rank=&max_twd=&q=&deals=1&sort=deal` | Search; `drops=1` keeps price cuts of the last 30 days, `group=` (with `brand`) one model |
 | `GET /api/listings/{id}` | One listing with price history and model stats |
 | `GET /api/models?brand=` · `GET /api/models/{brand}/{key}` | Per-model statistics |
@@ -419,13 +431,13 @@ default delay. ALLU adds at most 10 pages per brand.
 | `GET /api/member` | Three demo personas, each with a watchlist picked from live models and listings and a backdated tracked-at per entry; an entry's events come from `/api/watch` |
 | `POST /api/watch` `{entries: [{key, at}]}` | What happened to tracked listings (`{source}:{id}`) and models (`model:{brand}/{group_key}`) since `at`: each entry now, and `drop`, `gone`, `new` and `below` events from recorded changes. Stateless: the watchlist lives in the visitor's browser, and entries are neither stored nor logged. Unknown keys return `found: false`; 400 over 100 entries, 512 bytes a key or 64 KiB |
 | `GET /api/pipeline` | Crawl cadence, per-shop freshness, and the latest full crawls and refreshes with a status each |
-| `POST /api/chat` `{session, message}` | Advisor, streamed as Server-Sent Events; 429 over the rate limit, 400 over 1,000 characters |
+| `POST /api/chat` `{session, message}` | Advisor, streamed as Server-Sent Events: `session` first (who answers, whether the conversation is remembered), then `tool_call`, `tool_result`, `listings`, `text`, `suggest`, `error`, and always `done` last. Refusals are JSON `{error, code, retry_after}`: 429 over the rate limit, 403 while banned, 400 over 1,000 characters |
 | `POST /api/crawl` | Start a crawl in the background |
 
-The UI's client routes are `/`, `/browse`, `/listing/{id}`, `/model/{brand}/{key}`,
-`/methodology`, `/pipeline`, `/about`, `/faq`, `/contact`, `/privacy` and `/terms`. `/privacy`
-describes what the code stores, logs and sends to third parties, so change it together with
-the code.
+The UI's client routes are `/`, `/browse`, `/models`, `/listing/{id}`, `/model/{brand}/{key}`,
+`/advisor`, `/watchlist`, `/settings`, `/join`, `/methodology`, `/pipeline`, `/about`, `/faq`,
+`/contact`, `/privacy` and `/terms`. `/privacy` describes what the code stores, logs and sends
+to third parties, so change it together with the code.
 
 ## Tests
 
@@ -443,11 +455,15 @@ go test ./...
 - **Radar** covers same-rank and rank-adjusted valuation, dispersion downgrade, drops,
   stats, the asking-price trend and filters.
 - **Agent** runs the full tool loop against a fake streaming API.
+- **Rule-based advisor** covers the message parser, whole conversations on a small seeded
+  market, and one rule for every reply: each NT$ figure is in that turn's tool results or
+  its search conditions.
 - **Chat gate** runs against a fake Jev server (no real API calls): the policy table at
   every threshold edge, shadow vs enforce, fail-open on errors and timeouts, rollback of a
   cancelled Claude or OpenAI turn (still streaming, or with the whole reply already
   received), event order and no interleaving under `-race`, and the cooldown.
-  The web tests cover the rate limit, proxy-aware client IPs and the length cap.
+  The web tests cover the rate limit, proxy-aware client IPs, the length cap and the
+  switch to the rule-based advisor once the daily budget is spent.
 
 ## Limitations and next steps
 
@@ -471,8 +487,8 @@ go test ./...
   LINE/EDM copy for "price dropped on a model you asked about" alerts. The data model
   (price-drop events, per-model interest) already supports it.
 - **Chat gate eval.** A ~150-message zh-TW gold set and a `kura judge-eval` command
-  (intent confusion matrix, per-class precision/recall at each line) are the next step
-  before the hosted demo switches the gate from shadow to enforce. A token-based spend cap
+  (intent confusion matrix, per-class precision/recall at each line) are the next step,
+  to check the thresholds the hosted demo already enforces. A token-based spend cap
   for the advisor is separate work.
 - **Observability.** The fetcher keeps request/byte/retry/error counters; exposing them and
   sweep durations as Prometheus metrics is a small step.

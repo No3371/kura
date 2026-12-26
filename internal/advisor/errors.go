@@ -10,6 +10,7 @@ import (
 type shopperError struct {
 	msg   string
 	cause error
+	retry bool // sending the same message again can succeed
 }
 
 func (e *shopperError) Error() string {
@@ -21,7 +22,24 @@ func (e *shopperError) Error() string {
 
 func (e *shopperError) Unwrap() error { return e.cause }
 
-func shopperErr(msg string, cause error) error { return &shopperError{msg, cause} }
+// shopperErr is a failure the same message would hit again: a refusal, a
+// reply that was cut off, a gate block.
+func shopperErr(msg string, cause error) error { return &shopperError{msg: msg, cause: cause} }
+
+// retryErr is a passing failure: a busy session or provider.
+func retryErr(msg string, cause error) error {
+	return &shopperError{msg: msg, cause: cause, retry: true}
+}
+
+// Retryable reports whether the panel may offer to send the failed message
+// again. Errors not written for the shopper (network, timeouts) are passing.
+// A gate block never is: resending it would add a strike towards a ban.
+func Retryable(err error) bool {
+	if e, ok := errors.AsType[*shopperError](err); ok {
+		return e.retry
+	}
+	return true
+}
 
 // Public is the chat text for an error Chat returned. Anything not written
 // for the shopper (SDK, network, decoding errors) gets a generic line: raw

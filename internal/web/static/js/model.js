@@ -42,6 +42,8 @@ export async function renderModel(main, ov, rawBrand, rawKey) {
   // "model"; a separate store per kind would split one 追蹤 list in two.
   const trackKey = `model:${s.brand}/${s.group_key}`;
   const on = isTracked(trackKey);
+  // Without a code the group key is internal ("name:…"), so the name stands alone.
+  const prompt = `${s.brand} ${name}${s.model_code ? `（型號 ${s.model_code}）` : ""}現在的行情大概多少？哪幾件值得看？`;
   const dist = distHTML({ stats: s, items, schemes });
 
   main.innerHTML = `<div class="k-model">
@@ -59,6 +61,7 @@ export async function renderModel(main, ov, rawBrand, rawKey) {
       <div class="k-mtrack">
         <button type="button" class="k-dtrack k-dtrack--model" data-track="${esc(trackKey)}" aria-pressed="${on}">${BELL}<span data-track-text="追蹤這個型號">${on ? "追蹤中" : "追蹤這個型號"}</span></button>
         <span>有新上架或低於行情時通知你</span>
+        <button type="button" class="k-dtrack k-dtrack--model" data-adv-ask="${esc(prompt)}">問顧問這個型號</button>
       </div>
     </div>
   </div>

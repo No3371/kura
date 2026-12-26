@@ -1,6 +1,7 @@
 package advisor
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -17,6 +18,30 @@ type conversation[M any] struct {
 	messages []M
 	turns    []int // index in messages where each committed turn starts
 	used     time.Time
+}
+
+// sessionLockWait is how long a new turn waits for the session's previous one;
+// a variable so tests need not wait it out.
+var sessionLockWait = 2 * time.Second
+
+// lock takes the session for one turn, or reports false if another turn still
+// holds it after sessionLockWait or once ctx ends. Rejected: a bare TryLock —
+// a shopper who stops a reply and asks again at once arrives while the
+// cancelled turn is still rolling back, and would be told to wait for a reply
+// they just stopped.
+func (s *conversation[M]) lock(ctx context.Context) bool {
+	deadline := time.Now().Add(sessionLockWait)
+	for !s.mu.TryLock() {
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return true
 }
 
 // commit records a finished turn that began at messages[start] and drops the
@@ -59,6 +84,22 @@ func (st *sessionStore[M]) get(id string) *conversation[M] {
 	}
 	s.used = time.Now()
 	return s
+}
+
+// has reports whether the session holds a committed turn. It never creates or
+// refreshes one. A session whose turn is still in flight counts as held.
+func (st *sessionStore[M]) has(id string) bool {
+	st.mu.Lock()
+	s, ok := st.m[id]
+	st.mu.Unlock()
+	if !ok {
+		return false
+	}
+	if !s.mu.TryLock() {
+		return true
+	}
+	defer s.mu.Unlock()
+	return len(s.turns) > 0
 }
 
 func (st *sessionStore[M]) evictOldest() {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go"
 )
 
 func TestPublicHidesOperatorDetail(t *testing.T) {
@@ -28,5 +30,25 @@ func TestPublicHidesOperatorDetail(t *testing.T) {
 	// The log side keeps the cause.
 	if !strings.Contains(auth.Error(), "sk-abc") || !errors.Is(auth, apiErr) {
 		t.Errorf("Error() lost the cause: %q", auth.Error())
+	}
+}
+
+func TestRetryable(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"gate block", shopperErr(gateBlockText, nil), false},
+		{"refusal", fmt.Errorf("wrapped: %w", shopperErr("拒答", nil)), false},
+		{"busy session", retryErr("稍候", nil), true},
+		{"provider limit", describeAPIError(&anthropic.Error{StatusCode: 429}), true},
+		{"provider overloaded", describeAPIError(&anthropic.Error{StatusCode: 529}), true},
+		{"deadline", context.DeadlineExceeded, true},
+		{"plain", errors.New("connection reset"), true},
+	} {
+		if got := Retryable(c.err); got != c.want {
+			t.Errorf("Retryable(%s) = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

@@ -388,7 +388,10 @@ async function send(text) {
         const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
         if (!chunk.startsWith("data: ")) continue;
         const ev = JSON.parse(chunk.slice(6));
-        if (ev.type === "text") { raw += ev.text; textEl.innerHTML = renderMD(raw, known); }
+        if (ev.type === "session") {
+          if (ev.demo === "budget") textEl.insertAdjacentHTML("beforebegin", `<p class="muted">今天的 AI 回覆額度已經用完，這一則由示範模式依規則搜尋回答，沒有經過 AI 分析。</p>`);
+        }
+        else if (ev.type === "text") { raw += ev.text; textEl.innerHTML = renderMD(raw, known); }
         else if (ev.type === "tool_call") steps.insertAdjacentHTML("beforeend", `<div class="step">⋯ ${TOOL_ZH[ev.tool] || esc(ev.tool)} <code>${esc(ev.input.length > 140 ? ev.input.slice(0, 140) + "…" : ev.input)}</code></div>`);
         else if (ev.type === "tool_result") steps.insertAdjacentHTML("beforeend", `<div class="step ${ev.is_error ? "err" : ""}">${ev.is_error ? "⚠" : "✓"} ${esc(ev.summary)}</div>`);
         else if (ev.type === "listings") for (const it of ev.listings) known.set(it.id, it);

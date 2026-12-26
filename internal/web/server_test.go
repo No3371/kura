@@ -55,6 +55,8 @@ func TestStaticRoutes(t *testing.T) {
 		{"/js/watch.js", "javascript", "/api/watch", 200},
 		{"/js/account.js", "javascript", "initAccount", 200},
 		{"/js/pages.js", "javascript", "renderMethodology", 200},
+		{"/advisor", "text/html", `id="main"`, 200},
+		{"/js/advisorpage.js", "javascript", "renderAdvisor", 200},
 		{"/methodology", "text/html", `id="main"`, 200},
 		{"/pipeline", "text/html", `id="main"`, 200},
 		{"/js/pipeline.js", "javascript", "renderPipeline", 200},

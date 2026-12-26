@@ -95,8 +95,16 @@ func TestChatRateLimit(t *testing.T) {
 		}
 	}
 	rec := postChat(h, "203.0.113.7:5001", "", "愛馬仕") // same IP, new port
-	if rec.Code != http.StatusTooManyRequests || errorText(t, rec) != "目前詢問的人較多，請稍後再試" {
+	if rec.Code != http.StatusTooManyRequests || errorText(t, rec) != "訊息送得太快了，請稍等一下再試" {
 		t.Fatalf("over the limit: %d %s", rec.Code, rec.Body)
+	}
+	var body struct {
+		Code  string `json:"code"`
+		Retry int    `json:"retry_after"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &body)
+	if body.Code != "rate_limited" || body.Retry < 1 || body.Retry > 10 || rec.Header().Get("Retry-After") != fmt.Sprint(body.Retry) {
+		t.Errorf("over the limit: %s, Retry-After %q; want a wait within one refill", rec.Body, rec.Header().Get("Retry-After"))
 	}
 	if adv.calls.Load() != 3 {
 		t.Errorf("advisor calls = %d, want 3 (a limited turn never reaches it)", adv.calls.Load())
@@ -275,5 +283,94 @@ func TestChatNoLimiterByDefault(t *testing.T) {
 		if rec := postChat(h, "203.0.113.7:1", "", "a"); rec.Code != 200 {
 			t.Fatalf("turn %d without a limiter: %d", i, rec.Code)
 		}
+	}
+}
+
+// events decodes a chat stream.
+func events(t *testing.T, rec *httptest.ResponseRecorder) []advisor.Event {
+	t.Helper()
+	if rec.Code != 200 {
+		t.Fatalf("chat: %d %s", rec.Code, rec.Body)
+	}
+	var evs []advisor.Event
+	for chunk := range strings.SplitSeq(strings.TrimSpace(rec.Body.String()), "\n\n") {
+		var ev advisor.Event
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(chunk, "data: ")), &ev); err != nil {
+			t.Fatalf("chunk %q: %v", chunk, err)
+		}
+		evs = append(evs, ev)
+	}
+	return evs
+}
+
+func overviewDemo(t *testing.T, h http.Handler) (demo string, runes int) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/overview", nil))
+	var got struct {
+		Chat struct {
+			MaxRunes int    `json:"max_runes"`
+			Demo     string `json:"demo"`
+		} `json:"chat"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got.Chat.Demo, got.Chat.MaxRunes
+}
+
+// Past the daily budget the rule-based stand-in answers, says so first, and
+// the AI backend is not called again until the next Taiwan day.
+func TestChatBudgetFallsBackToRules(t *testing.T) {
+	adv := &countingAdvisor{}
+	s := testServer(t, nil)
+	s.Advisor = &advisor.Switch{Primary: adv, Demo: &advisor.Mock{Tools: &advisor.Tools{Radar: s.Radar, FX: s.FX}}}
+	s.Budget = NewTurnBudget(1)
+	now := time.Date(2026, 10, 16, 4, 0, 0, 0, time.UTC)
+	s.Budget.now = func() time.Time { return now }
+	h := s.Handler()
+
+	if demo, n := overviewDemo(t, h); demo != "" || n != maxChatRunes {
+		t.Errorf("overview before the cap: demo %q, max_runes %d", demo, n)
+	}
+	if evs := events(t, postChat(h, "203.0.113.7:1", "", "你好")); evs[0].Type != "session" || evs[0].Demo != "" || adv.calls.Load() != 1 {
+		t.Fatalf("turn within budget: %+v, %d AI calls", evs, adv.calls.Load())
+	}
+	if demo, _ := overviewDemo(t, h); demo != "budget" {
+		t.Errorf("overview past the cap: demo %q", demo)
+	}
+	evs := events(t, postChat(h, "203.0.113.7:1", "", "你好"))
+	if evs[0].Type != "session" || evs[0].Demo != "budget" || evs[0].Fresh || evs[1].Type != "text" || adv.calls.Load() != 1 {
+		t.Fatalf("turn past the budget: %+v, %d AI calls", evs, adv.calls.Load())
+	}
+	now = now.Add(24 * time.Hour)
+	if evs := events(t, postChat(h, "203.0.113.7:1", "", "你好")); evs[0].Demo != "" || adv.calls.Load() != 2 {
+		t.Errorf("next day: %+v, %d AI calls", evs, adv.calls.Load())
+	}
+}
+
+// failingAdvisor fails every turn with err.
+type failingAdvisor struct{ err error }
+
+func (failingAdvisor) Mode() string { return "failing" }
+func (a failingAdvisor) Chat(context.Context, string, string, func(advisor.Event)) error {
+	return a.err
+}
+
+func TestChatSessionAndErrorEvents(t *testing.T) {
+	s := testServer(t, nil)
+	s.Advisor = &advisor.Mock{Tools: &advisor.Tools{Radar: s.Radar, FX: s.FX}}
+	h := s.Handler()
+	if demo, _ := overviewDemo(t, h); demo != "rules" {
+		t.Errorf("overview with the mock: demo %q", demo)
+	}
+	for i, fresh := range []bool{true, false} {
+		if ev := events(t, postChat(h, "203.0.113.7:1", "", "你好"))[0]; ev.Demo != "rules" || ev.Fresh != fresh {
+			t.Errorf("turn %d opens with %+v, want fresh=%v", i, ev, fresh)
+		}
+	}
+	evs := events(t, postChat(testServer(t, failingAdvisor{io.ErrUnexpectedEOF}).Handler(), "203.0.113.7:1", "", "a"))
+	if len(evs) != 3 || evs[1].Type != "error" || !evs[1].Retry || evs[0].Fresh {
+		t.Errorf("failed turn: %+v", evs)
 	}
 }
