@@ -43,6 +43,9 @@ func TestStaticRoutes(t *testing.T) {
 	}{
 		{"/", "text/html", `id="main"`, 200},
 		{"/browse", "text/html", `id="main"`, 200},
+		{"/models", "text/html", `id="main"`, 200},
+		{"/js/models.js", "javascript", "renderModels", 200},
+		{"/js/search.js", "javascript", "k-search-icon", 200},
 		{"/listing/brandoff:1", "text/html", `id="main"`, 200},
 		{"/", "text/html", "找包顧問", 200},
 		{"/js/app.js", "javascript", "", 200},
@@ -232,6 +235,10 @@ func TestOverviewMethod(t *testing.T) {
 			AnomalyPct         float64 `json:"anomaly_pct"`
 			MinComps           int     `json:"min_comps"`
 			MinSoldHistoryDays int     `json:"min_sold_history_days"`
+			DropDays           int     `json:"drop_days"`
+			TrendDays          int     `json:"trend_days"`
+			TrendMinListings   int     `json:"trend_min_listings"`
+			TrendMinPct        float64 `json:"trend_min_pct"`
 		} `json:"method"`
 		Schemes []listing.Scheme `json:"schemes"`
 	}
@@ -240,7 +247,9 @@ func TestOverviewMethod(t *testing.T) {
 	}
 	m := got.Method
 	if m.DealMinPct != radar.DealMinPct || m.AnomalyPct != radar.AnomalyPct || m.MinComps != radar.MinComps ||
-		m.MinSoldHistoryDays != int(radar.MinSoldHistory/(24*time.Hour)) {
+		m.MinSoldHistoryDays != int(radar.MinSoldHistory/(24*time.Hour)) ||
+		m.DropDays != int(radar.DropWindow/(24*time.Hour)) || m.TrendDays != int(radar.TrendWindow/(24*time.Hour)) ||
+		m.TrendMinListings != radar.TrendMinListings || m.TrendMinPct != radar.TrendMinPct {
 		t.Errorf("method = %+v, want the radar's constants", m)
 	}
 	// The scheme registry is process-wide (other tests register theirs), so

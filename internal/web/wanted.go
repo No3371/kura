@@ -18,10 +18,10 @@ import (
 // lead and the shelf reshuffles each week instead of freezing. The same
 // function answers the model page's 「這週 N 人在找」, so a model reads the same
 // number on both. Every other figure on a tile is real: the model's median
-// price, its listings in sale, and its days to a new owner once crawl history
-// allows. Rejected: the canvas's five sample models and counts — fixed names
-// could miss the live catalogue, and their 行情 would contradict the model
-// pages they link to.
+// price, its listings in sale, its 30-day asking-price trend and its days to a
+// new owner once crawl history allows. Rejected: the canvas's five sample
+// models and counts — fixed names could miss the live catalogue, and their
+// 行情 would contradict the model pages they link to.
 
 const wantedShelf = 5 // the canvas draws one row of five
 
@@ -52,26 +52,17 @@ func (s *Server) modelSeekers(m radar.ModelStats) int {
 }
 
 type wantedModel struct {
-	Rank      int    `json:"rank"`
-	Brand     string `json:"brand"`
-	GroupKey  string `json:"group_key"`
-	ModelName string `json:"model_name"`
-	ModelCode string `json:"model_code,omitempty"`
-	// ImageURL is a real photo of the model from one of its listings, or
-	// empty when every listing still waits on the shop's photo.
-	ImageURL  string `json:"image_url,omitempty"`
-	Seekers   int    `json:"seekers"`
-	MedianTWD int64  `json:"median_twd"`
-	Active    int    `json:"active"`
-	// MedianDaysToSell is withheld until SoldStatsReady, the gate every
-	// sold-derived figure shares.
-	MedianDaysToSell *float64 `json:"median_days_to_sell,omitempty"`
+	Rank int `json:"rank"`
+	modelTile
+	Seekers int `json:"seekers"`
+	// TrendPct is the model's 30-day asking-price change, set only when the
+	// radar calls it a rise or a fall.
+	TrendPct *float64 `json:"trend_pct,omitempty"`
 }
 
 // wanted is the shelf: models with at least one listing in sale, most
 // seekers first, so every tile links to something a visitor can buy.
 func (s *Server) wanted(r *http.Request) (any, int, error) {
-	ready := s.Radar.SoldStatsReady()
 	type cand struct {
 		m radar.ModelStats
 		n int
@@ -93,20 +84,9 @@ func (s *Server) wanted(r *http.Request) (any, int, error) {
 		if i == wantedShelf {
 			break
 		}
-		m := c.m
-		w := wantedModel{Rank: i + 1, Brand: m.Brand, GroupKey: m.GroupKey, ModelName: m.ModelName,
-			ModelCode: m.ModelCode, Seekers: c.n, MedianTWD: s.FX.TWD(m.MedianJPY), Active: m.Active}
-		if ready {
-			w.MedianDaysToSell = m.MedianDaysToSell
-		}
-		// As the model page: the stats' image can be the shop's placeholder.
-		if _, items, ok := s.Radar.Model(m.Brand, m.GroupKey); ok {
-			for _, it := range items {
-				if !it.PhotoPending && it.ImageURL != "" {
-					w.ImageURL = it.ImageURL
-					break
-				}
-			}
+		w := wantedModel{Rank: i + 1, modelTile: s.modelTile(c.m), Seekers: c.n}
+		if t := c.m.Trend; t.State == "up" || t.State == "down" {
+			w.TrendPct = &t.Pct
 		}
 		out = append(out, w)
 	}

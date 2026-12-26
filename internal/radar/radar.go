@@ -45,6 +45,15 @@ const (
 	AnomalyPct = 0.5
 )
 
+// DropWindow is how recent a price cut must be to count as 近期降價
+// (Filter.OnlyDrops).
+const DropWindow = 30 * 24 * time.Hour
+
+// mixedDispersion is the spread (see dispersion) above which a set of prices
+// is taken to mix things the title can't tell apart, so its median says little:
+// a valuation loses confidence and a trend leaves the set out.
+const mixedDispersion = 0.4
+
 // MinSoldHistory is how much crawl history the sold-derived figures (a model's
 // sold count, its days to sell) need before Kura states them; until then they
 // are unknown, not zero. Gating on "any listing has gone" instead flips every
@@ -131,6 +140,9 @@ type Item struct {
 	watched bool
 	// scanAt: start of the crawl run that first saw the listing (see scanOf).
 	scanAt time.Time
+	// trendable: the listing's shop and brand have the record a trend needs
+	// (see trendable).
+	trendable bool
 }
 
 // GradeStat is price by one source grade.
@@ -164,6 +176,9 @@ type ModelStats struct {
 	// after its shop and brand's first complete sweep), since older items'
 	// listing date is unknown.
 	MedianDaysToSell *float64 `json:"median_days_to_sell,omitempty"`
+	// Trend is the 30-day asking-price trend, the one computation every
+	// surface that states it reads.
+	Trend Trend `json:"trend"`
 }
 
 type Engine struct {
@@ -176,6 +191,7 @@ type Engine struct {
 	items   []*Item
 	byID    map[string]*Item
 	groups  map[string][]*Item // brand|group_key -> items
+	trends  map[string]Trend   // brand|group_key -> trend
 	builtAt time.Time
 	epoch   time.Time // earliest first_seen = when crawling began (Overview.Since, sold-stats gate)
 	latest  time.Time // latest observation (seen or gone) = last sweep
@@ -224,6 +240,7 @@ func (e *Engine) build(rows []store.Row, onboarded map[store.Pair]time.Time, sca
 	byID := make(map[string]*Item, len(rows))
 	groups := map[string][]*Item{}
 	var epoch, latest time.Time
+	observed := map[store.Pair]time.Time{} // last observation per source and target
 	for i := range rows {
 		r := &rows[i]
 		it := e.toItem(r, now)
@@ -242,7 +259,21 @@ func (e *Engine) build(rows []store.Row, onboarded map[store.Pair]time.Time, sca
 			if t.After(latest) {
 				latest = t
 			}
+			if p := (store.Pair{Source: r.Source, Target: r.Target}); t.After(observed[p]) {
+				observed[p] = t
+			}
 		}
+	}
+	// The window ends at the last observation, not at now, for the reason
+	// SoldStatsReady gives. Computed here, once per rebuild: Models runs
+	// stats for every group on each request.
+	start := latest.Add(-TrendWindow)
+	for i, it := range items {
+		it.trendable = trendable(store.Pair{Source: rows[i].Source, Target: rows[i].Target}, onboarded, observed, start, latest)
+	}
+	trends := make(map[string]Trend, len(groups))
+	for id, g := range groups {
+		trends[id] = trendOf(g[0].GroupKey, g, start)
 	}
 	for _, it := range items {
 		if it.Status == "active" && it.GroupKey != "" {
@@ -250,7 +281,7 @@ func (e *Engine) build(rows []store.Row, onboarded map[store.Pair]time.Time, sca
 		}
 	}
 	e.mu.Lock()
-	e.items, e.byID, e.groups, e.version, e.builtAt, e.epoch, e.latest = items, byID, groups, version, now, epoch, latest
+	e.items, e.byID, e.groups, e.trends, e.version, e.builtAt, e.epoch, e.latest = items, byID, groups, trends, version, now, epoch, latest
 	e.mu.Unlock()
 }
 
@@ -296,7 +327,8 @@ func (e *Engine) toItem(r *store.Row, now time.Time) *Item {
 	it.DaysListed = int(end.Sub(r.FirstSeen).Hours() / 24)
 	if h := r.PriceHistory; len(h) >= 2 {
 		prev, last := h[len(h)-2], h[len(h)-1]
-		if last.PriceJPY < prev.PriceJPY {
+		// 0 is a list page that showed no price, not a cut to nothing.
+		if last.PriceJPY > 0 && last.PriceJPY < prev.PriceJPY {
 			it.Drop = &Drop{FromJPY: prev.PriceJPY, ToJPY: last.PriceJPY, At: last.At,
 				FromTWD: e.FX.TWD(prev.PriceJPY), ToTWD: e.FX.TWD(last.PriceJPY),
 				Pct: float64(prev.PriceJPY-last.PriceJPY) / float64(prev.PriceJPY)}
@@ -357,7 +389,7 @@ func (e *Engine) value(it *Item, group []*Item, now time.Time) *Valuation {
 	switch {
 	case v.Dispersion > 0.6:
 		level = 0
-	case v.Dispersion > 0.4:
+	case v.Dispersion > mixedDispersion:
 		level--
 	}
 	// Without a model code the group is only "same name": a line like
@@ -411,8 +443,14 @@ type Filter struct {
 	MinPriceTWD int64    `json:"min_price_twd,omitempty"`
 	MaxPriceTWD int64    `json:"max_price_twd,omitempty"`
 	OnlyDeals   bool     `json:"only_deals,omitempty"`
-	IncludeGone bool     `json:"include_gone,omitempty"`
-	Sort        string   `json:"sort,omitempty"` // deal | price_asc | price_desc | newest
+	// GroupKey keeps one model's listings: with Brand, exactly the group its
+	// model page shows.
+	GroupKey string `json:"group_key,omitempty"`
+	// OnlyDrops keeps listings whose latest price change is a cut made within
+	// DropWindow.
+	OnlyDrops   bool   `json:"only_drops,omitempty"`
+	IncludeGone bool   `json:"include_gone,omitempty"`
+	Sort        string `json:"sort,omitempty"` // deal | price_asc | price_desc | newest | drop
 	// Offset skips that many sorted matches, for paging; total still counts
 	// every match.
 	Offset int `json:"offset,omitempty"`
@@ -437,6 +475,8 @@ func (e *Engine) Search(f Filter) (items []Item, total int) {
 			kws = append(kws, k)
 		}
 	}
+	// Wall clock, not the last observation: "recent" is relative to the reader.
+	dropsFrom := e.now().Add(-DropWindow)
 	var out []*Item
 	for _, it := range e.items {
 		if !f.IncludeGone && it.Status != "active" {
@@ -448,6 +488,8 @@ func (e *Engine) Search(f Filter) (items []Item, total int) {
 			(minRank >= 0 && listing.Rank(it.Rank).Score() < minRank) ||
 			(f.MinPriceTWD > 0 && it.PriceTWD < f.MinPriceTWD) ||
 			(f.MaxPriceTWD > 0 && it.PriceTWD > f.MaxPriceTWD) ||
+			(f.GroupKey != "" && it.GroupKey != f.GroupKey) ||
+			(f.OnlyDrops && (it.Drop == nil || it.Drop.At.Before(dropsFrom))) ||
 			(f.OnlyDeals && !IsDeal(it)) {
 			continue
 		}
@@ -583,6 +625,20 @@ func (e *Engine) sortItems(xs []*Item, by string) {
 		sort.SliceStable(xs, func(i, j int) bool { return xs[i].PriceJPY > xs[j].PriceJPY })
 	case "newest":
 		sort.SliceStable(xs, func(i, j int) bool { return e.newer(xs[i], xs[j]) })
+	case "drop": // latest cut first, then listings without one, newest first
+		sort.SliceStable(xs, func(i, j int) bool {
+			a, b := xs[i], xs[j]
+			switch {
+			case a.Drop == nil && b.Drop == nil:
+				return e.newer(a, b)
+			case a.Drop == nil || b.Drop == nil:
+				return a.Drop != nil
+			case !a.Drop.At.Equal(b.Drop.At):
+				return a.Drop.At.After(b.Drop.At)
+			default:
+				return a.ID < b.ID
+			}
+		})
 	default: // deal
 		sort.SliceStable(xs, func(i, j int) bool {
 			di, dj := dealScore(xs[i]), dealScore(xs[j])
@@ -742,7 +798,8 @@ func (e *Engine) Model(brand, key string) (ModelStats, []Item, bool) {
 func (e *Engine) stats(g []*Item) ModelStats {
 	first := g[0]
 	s := ModelStats{Brand: first.Brand, GroupKey: first.GroupKey, ModelName: first.ModelName,
-		ModelCode: first.ModelCode, Category: first.Category, ImageURL: first.ImageURL}
+		ModelCode: first.ModelCode, Category: first.Category, ImageURL: first.ImageURL,
+		Trend: e.trends[groupID(first.Brand, first.GroupKey)]}
 	type gradeKey struct{ source, code string }
 	byGrade := map[gradeKey][]float64{}
 	grades := map[gradeKey]listing.Grade{}

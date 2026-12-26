@@ -105,6 +105,9 @@ func TestWantedAPI(t *testing.T) {
 		if w.MedianDaysToSell != nil {
 			t.Errorf("tile %d states days to sell before history allows", i)
 		}
+		if w.TrendPct != nil {
+			t.Errorf("tile %d states a trend after 30 hours of history", i)
+		}
 		if w.ImageURL == "" {
 			t.Errorf("tile %d has no photo", i)
 		}

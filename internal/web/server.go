@@ -73,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/models/{brand}/{key}", s.api(s.model))
 	mux.HandleFunc("GET /api/member", s.api(s.member))
 	mux.HandleFunc("GET /api/wanted", s.api(s.wanted))
+	mux.HandleFunc("GET /api/directory", s.api(s.directory))
 	mux.HandleFunc("GET /api/daily", s.api(s.daily))
 	mux.HandleFunc("GET /api/pipeline", s.api(s.pipeline))
 	mux.HandleFunc("POST /api/crawl", s.api(s.crawl))
@@ -409,6 +410,8 @@ func (s *Server) overview(r *http.Request) (any, int, error) {
 		"method": map[string]any{
 			"deal_min_pct": radar.DealMinPct, "anomaly_pct": radar.AnomalyPct,
 			"min_comps": radar.MinComps, "min_sold_history_days": int(radar.MinSoldHistory / (24 * time.Hour)),
+			"drop_days": int(radar.DropWindow / (24 * time.Hour)), "trend_days": int(radar.TrendWindow / (24 * time.Hour)),
+			"trend_min_listings": radar.TrendMinListings, "trend_min_pct": radar.TrendMinPct,
 		},
 		"schemes": listing.Schemes(), // each shop's grade ladder, verbatim
 	}, 0, nil
@@ -420,13 +423,22 @@ func (s *Server) listings(r *http.Request) (any, int, error) {
 		Brand: q.Get("brand"), Category: q.Get("category"), ModelCode: q.Get("model_code"),
 		MinRank: q.Get("min_rank"), MinPriceTWD: intParam(r, "min_twd"), MaxPriceTWD: intParam(r, "max_twd"),
 		OnlyDeals: q.Get("deals") == "1", IncludeGone: q.Get("gone") == "1",
+		OnlyDrops: q.Get("drops") == "1", GroupKey: q.Get("group"),
 		Sort: q.Get("sort"), Offset: int(intParam(r, "offset")), Limit: int(intParam(r, "limit")),
 	}
 	if kw := strings.TrimSpace(q.Get("q")); kw != "" {
 		f.Keywords = strings.Fields(kw)
 	}
 	items, total := s.Radar.Search(f)
-	return map[string]any{"total": total, "items": items}, 0, nil
+	res := map[string]any{"total": total, "items": items}
+	if f.GroupKey != "" {
+		// The model's name for the page's heading, known even when the other
+		// filters leave no listing to read it from.
+		if m, _, ok := s.Radar.Model(canonicalBrand(f.Brand), f.GroupKey); ok {
+			res["group_name"] = cmp.Or(m.ModelName, m.ModelCode, m.GroupKey)
+		}
+	}
+	return res, 0, nil
 }
 
 func (s *Server) listing(r *http.Request) (any, int, error) {

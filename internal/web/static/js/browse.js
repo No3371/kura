@@ -16,14 +16,15 @@ const PAGE = 40; // ten desktop rows of four at 1280; load-more fetches the next
 // The server's largest page: radar.Search answers a larger limit with its
 // default of 30, so restoring more cards than this takes several requests.
 const API_MAX = 100;
-const SORTS = [["deal", "低於行情優先"], ["newest", "最新上架"], ["price_asc", "價格 ↑"], ["price_desc", "價格 ↓"]];
+const SORTS = [["deal", "低於行情優先"], ["newest", "最新上架"], ["price_asc", "價格 ↑"], ["price_desc", "價格 ↓"], ["drop", "最近降價"]];
+const defaultSort = (drops) => (drops ? "drop" : "deal");
 // Canvas labels → a floor on Kura's internal rank, the only scale one filter
 // can apply across shops whose grades differ; cards still show each shop's own
 // grade. S = 未使用品 and better, A = ランクA (輕微使用感), B = ランクB (使用感).
 const CONDS = [["", "任何成色"], ["S", "未使用以上"], ["A", "輕微使用感以上"], ["B", "明顯使用感以上"]];
 const FILTER_ICON = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg>`;
 
-let view = null; // { ov, st, seq } for the browse view on screen
+let view = null; // { ov, st, name, seq } for the browse view on screen; name = the group's model name
 
 // Brands and types offered as options: those with active listings, most
 // listings first. Counts are all active listings, not the current filter.
@@ -47,10 +48,16 @@ function catOpts(ov) {
 function readState(ov, search) {
   const p = new URLSearchParams(search);
   const pick = (k, opts, dflt = "") => (opts.some(([v]) => v === p.get(k)) ? p.get(k) : dflt);
+  const drops = p.get("drops") === "1";
+  const brand = pick("brand", brandOpts(ov));
   const max = (p.get("max_twd") ?? "").trim().replace(/^0+/, "");
   return {
     deals: p.get("deals") === "1",
-    brand: pick("brand", brandOpts(ov)),
+    drops,
+    brand,
+    // One model (its radar group), set by the model page's 看全部. A key is
+    // unique only within a brand, so it means nothing without one.
+    group: brand ? (p.get("group") ?? "").trim().slice(0, 200) : "",
     category: pick("category", catOpts(ov)),
     min_rank: pick("min_rank", CONDS),
     // Nine digits (NT$999,999,999) is far above any listing. Unbounded, a
@@ -58,16 +65,17 @@ function readState(ov, search) {
     // API, reading digits only, would ignore it.
     max_twd: /^[1-9]\d{0,8}$/.test(max) ? max : "",
     q: (p.get("q") ?? "").trim(),
-    sort: pick("sort", SORTS, "deal"),
+    sort: pick("sort", SORTS, defaultSort(drops)),
   };
 }
 
-// Canonical query: fixed key order; defaults omitted, sort=deal among them.
+// Canonical query: fixed key order; defaults omitted, the default sort among them.
 function stateQuery(st) {
   const p = new URLSearchParams();
   if (st.deals) p.set("deals", "1");
-  for (const k of ["brand", "category", "min_rank", "max_twd", "q"]) if (st[k]) p.set(k, st[k]);
-  if (st.sort !== "deal") p.set("sort", st.sort);
+  if (st.drops) p.set("drops", "1");
+  for (const k of ["brand", "group", "category", "min_rank", "max_twd", "q"]) if (st[k]) p.set(k, st[k]);
+  if (st.sort !== defaultSort(st.drops)) p.set("sort", st.sort);
   return p;
 }
 
@@ -83,10 +91,24 @@ function apiURL(st, offset, limit = PAGE) {
 
 // The canvas names only the deal list (價格最美). Over any other result that
 // heading would label non-deals as deals, so the list Home's 看全部最新上架
-// opens keeps that section's name and the rest read 全部在售.
-function heading(st) {
+// opens keeps that section's name, as does 近期降價's, and the rest read
+// 全部在售. One model's list is named after the model, as its page's section is.
+function heading(st, name) {
+  if (st.group) return `在售的 ${groupLabel(st, name)}`;
+  if (st.drops) return "近期降價";
   if (st.deals) return "價格最美";
   return st.sort === "newest" ? "最新上架" : "全部在售";
+}
+
+// Until the server names the group (or if it does not know it), its key.
+const groupLabel = (st, name) => name || st.group.replace(/^name:/, "");
+
+// The model link only once the server has named the group: an unknown key's
+// model page does not exist.
+function groupHTML(st, name) {
+  if (!st.group) return "";
+  const href = `/model/${encodeURIComponent(st.brand)}/${encodeURIComponent(st.group)}`;
+  return `${name ? `<a class="k-link" href="${esc(href)}">看 ${esc(name)} 的行情 →</a>` : ""}<button type="button" class="k-link" data-browse-ungroup>看所有型號</button>`;
 }
 
 const cls = (c) => (c ? ` class="${c}"` : "");
@@ -112,8 +134,10 @@ function fieldsHTML(ov, st, wide) {
 const keywordHTML = (st, placeholder, c) =>
   `<label${cls(c)}>關鍵字<input class="k-field" type="search" name="q" autocomplete="off" placeholder="${esc(placeholder)}" value="${esc(st.q)}"></label>`;
 
-const switchHTML = (st) =>
-  `<label class="k-switch"><input type="checkbox" role="switch" name="deals"${st.deals ? " checked" : ""}>只看低於行情</label>`;
+const switchHTML = (name, text, on) =>
+  `<label class="k-switch"><input type="checkbox" role="switch" name="${name}"${on ? " checked" : ""}>${text}</label>`;
+const dealsHTML = (st) => switchHTML("deals", "只看低於行情", st.deals);
+const dropsHTML = (st) => switchHTML("drops", "只看近期降價", st.drops);
 
 const cellsHTML = (items) => items.map((it) => `<div role="listitem">${cardHTML(it)}</div>`).join("");
 
@@ -136,7 +160,7 @@ async function firstCards(st, n) {
   const reqs = [];
   for (let off = 0; off < n; off += API_MAX) reqs.push(api(apiURL(st, off, Math.min(API_MAX, n - off))));
   const pages = await Promise.all(reqs);
-  return { total: pages[0].total, items: pages.flatMap((pg) => pg.items) };
+  return { total: pages[0].total, group_name: pages[0].group_name, items: pages.flatMap((pg) => pg.items) };
 }
 
 export async function renderBrowse(main, ov) {
@@ -147,8 +171,9 @@ export async function renderBrowse(main, ov) {
   }
   const st = readState(ov, location.search);
   const data = await firstCards(st, shownBefore());
-  view = { ov, st, seq: 0 };
-  const h = heading(st);
+  const name = data.group_name;
+  view = { ov, st, name, seq: 0 };
+  const h = heading(st, name);
   const wide = fieldsHTML(ov, st, true);
   const narrow = fieldsHTML(ov, st, false);
   // The canvas draws a different form per width. Both are rendered and CSS
@@ -159,10 +184,11 @@ export async function renderBrowse(main, ov) {
   main.innerHTML = `<div class="k-browse">
   <nav aria-label="位置" class="k-crumb"><a href="/" class="k-link">首頁</a><span aria-hidden="true">/</span><span aria-current="page" data-browse-h>${esc(h)}</span></nav>
   <div class="k-browse__head"><h1 data-browse-h>${esc(h)}</h1><span class="k-browse__count" aria-live="polite" data-browse-count>${num(data.total)} 件</span></div>
-  <form class="k-bf k-bf--wide" aria-label="篩選與排序">${wide.brand}${wide.cat}${wide.cond}${wide.max}${keywordHTML(st, "型號、編號，可用日文：ネヴァーフル", "k-bf__q")}${wide.sort}${switchHTML(st)}</form>
+  <p class="k-browse__group" data-browse-group${st.group ? "" : " hidden"}>${groupHTML(st, name)}</p>
+  <form class="k-bf k-bf--wide" aria-label="篩選與排序">${wide.brand}${wide.cat}${wide.cond}${wide.max}${keywordHTML(st, "型號、編號，可用日文：ネヴァーフル", "k-bf__q")}${wide.sort}${dealsHTML(st)}${dropsHTML(st)}</form>
   <form class="k-bf k-bf--narrow" aria-label="篩選與排序">${keywordHTML(st, "型號、編號，可用日文", "")}
-    <div class="k-bf__bar"><button type="button" class="k-bf__toggle" data-browse-toggle aria-expanded="false" aria-controls="bf-panel">${FILTER_ICON}篩選與排序</button>${switchHTML(st)}</div>
-    <div class="k-bf__panel" id="bf-panel" hidden>${narrow.brand}${narrow.cat}${narrow.cond}${narrow.max}${narrow.sort}</div>
+    <div class="k-bf__bar"><button type="button" class="k-bf__toggle" data-browse-toggle aria-expanded="false" aria-controls="bf-panel">${FILTER_ICON}篩選與排序</button>${dealsHTML(st)}</div>
+    <div class="k-bf__panel" id="bf-panel" hidden>${narrow.brand}${narrow.cat}${narrow.cond}${narrow.max}${narrow.sort}${dropsHTML(st)}</div>
   </form>
   <div data-browse-results>${resultsHTML(data)}</div>
 </div>`;
@@ -173,20 +199,40 @@ export async function renderBrowse(main, ov) {
 // form and normalizes what was typed (trimmed keyword, digits-only budget).
 function syncControls(st) {
   for (const el of document.querySelectorAll(".k-browse .k-bf [name]")) {
-    if (el.type === "checkbox") el.checked = st.deals;
+    if (el.type === "checkbox") el.checked = st[el.name];
     else el.value = st[el.name] ?? "";
   }
 }
 
-async function apply(form) {
+// The crumb, heading, title and group line for the state on screen.
+function paintHeading() {
+  const { st, name } = view;
+  const h = heading(st, name);
+  for (const el of document.querySelectorAll(".k-browse [data-browse-h]")) el.textContent = h;
+  document.title = `${h} · Kura 蔵`;
+  const line = document.querySelector(".k-browse [data-browse-group]");
+  line.innerHTML = groupHTML(st, name);
+  line.hidden = !st.group;
+}
+
+function apply(form) {
   if (!view) return;
   const fd = new FormData(form);
   const v = (k) => String(fd.get(k) ?? "");
-  const next = readState(view.ov, "?" + new URLSearchParams({
-    deals: form.elements.deals.checked ? "1" : "",
-    brand: v("brand"), category: v("category"), min_rank: v("min_rank"),
-    max_twd: v("max_twd").replace(/\D/g, "").replace(/^0+/, "").slice(0, 9), q: v("q"), sort: v("sort"),
-  }));
+  const { st } = view;
+  const drops = form.elements.drops.checked;
+  // Turning 近期降價 on or off takes its default sort along; a sort the
+  // visitor chose stays.
+  const sort = drops !== st.drops && v("sort") === defaultSort(st.drops) ? defaultSort(drops) : v("sort");
+  change(readState(view.ov, "?" + new URLSearchParams({
+    deals: form.elements.deals.checked ? "1" : "", drops: drops ? "1" : "",
+    // The group has no control of its own; it stays until the brand changes.
+    brand: v("brand"), group: v("brand") === st.brand ? st.group : "", category: v("category"), min_rank: v("min_rank"),
+    max_twd: v("max_twd").replace(/\D/g, "").replace(/^0+/, "").slice(0, 9), q: v("q"), sort,
+  })));
+}
+
+async function change(next) {
   const qs = stateQuery(next).toString();
   const url = "/browse" + (qs ? "?" + qs : "");
   // Enter and the blur after it both commit a text field; the second finds
@@ -198,9 +244,8 @@ async function apply(form) {
   // A new filter starts from the first page; no shown count = PAGE cards.
   replaceURL(url);
   view.st = next;
-  const h = heading(next);
-  for (const el of document.querySelectorAll(".k-browse [data-browse-h]")) el.textContent = h;
-  document.title = `${h} · Kura 蔵`;
+  if (!next.group) view.name = undefined;
+  paintHeading();
   syncControls(next);
 
   const mine = ++view.seq;
@@ -215,12 +260,20 @@ async function apply(form) {
   try {
     data = await api(apiURL(next, 0));
   } catch (err) {
-    if (mine === view.seq && results.isConnected) results.innerHTML = `<p class="k-error">暫時無法載入資料，請稍後再試。</p>`;
+    if (mine === view.seq && results.isConnected) {
+      results.innerHTML = `<p class="k-error">暫時無法載入資料，請稍後再試。</p>`;
+      // The count on screen is the previous filter's.
+      document.querySelector(".k-browse [data-browse-count]").textContent = "";
+    }
     console.warn(err);
     return;
   }
   // A newer change, or a navigation away, owns the page now.
   if (mine !== view.seq || !results.isConnected) return;
+  if (data.group_name !== view.name) {
+    view.name = data.group_name;
+    paintHeading();
+  }
   results.innerHTML = resultsHTML(data);
   document.querySelector(".k-browse [data-browse-count]").textContent = `${num(data.total)} 件`;
 }
@@ -285,6 +338,14 @@ document.addEventListener("click", (e) => {
     const open = toggle.getAttribute("aria-expanded") !== "true";
     toggle.setAttribute("aria-expanded", String(open));
     document.getElementById(toggle.getAttribute("aria-controls")).hidden = !open;
+    return;
+  }
+  if (view && e.target.closest("[data-browse-ungroup]")) {
+    change({ ...view.st, group: "" });
+    // The button goes with the group line; the heading says what the list is now.
+    const h1 = document.querySelector(".k-browse h1");
+    h1.setAttribute("tabindex", "-1");
+    h1.focus();
     return;
   }
   const more = e.target.closest("[data-browse-more]");

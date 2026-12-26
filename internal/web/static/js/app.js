@@ -3,6 +3,7 @@ import { renderHome } from "./home.js";
 import { renderDetail } from "./detail.js";
 import { renderModel } from "./model.js";
 import { renderBrowse } from "./browse.js";
+import { renderModels } from "./models.js";
 import { renderMethodology } from "./pages.js";
 import { renderAbout, renderContact, renderFAQ, renderPrivacy, renderTerms } from "./info.js";
 import { renderPipeline } from "./pipeline.js";
@@ -10,6 +11,7 @@ import { go, keepViewState, markRendered, moved, rememberScroll, setRenderer, vi
 import { initAdvisor } from "./advisor.js";
 import { initNotify } from "./notify.js";
 import { initTheme } from "./theme.js";
+import "./search.js";
 
 // [path pattern, view, default document title]. A view is called as
 // view(el, overview, ...pathParams) with the pattern's capture groups still
@@ -20,6 +22,7 @@ import { initTheme } from "./theme.js";
 const routes = [
   [/^\/$/, renderHome, "Kura 蔵"],
   [/^\/browse$/, renderBrowse, "價格最美 · Kura 蔵"],
+  [/^\/models$/, renderModels, "型號目錄 · Kura 蔵"],
   [/^\/listing\/([^/]+)$/, renderDetail, "商品頁 · Kura 蔵"],
   [/^\/model\/([^/]+)\/([^/]+)$/, renderModel, "型號頁 · Kura 蔵"],
   [/^\/methodology$/, renderMethodology, "行情怎麼算 · Kura 蔵"],

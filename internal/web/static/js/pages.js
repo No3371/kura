@@ -16,6 +16,7 @@ export function renderMethodology(el, ov) {
   const anomaly = pct(m.anomaly_pct);
   const n = m.min_comps;
   const days = m.min_sold_history_days;
+  const trendDays = m.trend_days;
   const schemes = ov.schemes || [];
   const shops = [...new Set(schemes.map((s) => s.shop))];
   // An empty DB has no epoch, and Go encodes the unset time as
@@ -66,6 +67,7 @@ export function renderMethodology(el, ov) {
     <p>不到 ${n} 件時，Kura 把同型號在各家店、各等級的價格換算到這件的等級，再取中位數（跨等級換算）。這個換算只是估價用的參考，不會取代店家的等級：頁面上的等級一律是店家自己的等級與說明。同型號可以比較的商品不到 ${n} 件時，不估計行情。</p>
     <p>信心表示這個估計有多可靠。同店同等級的樣本越多、價格越集中，信心越高；跨等級換算的估計最高是「中」。價格很分散（可能混有不同皮革、尺寸或限定版）時信心會調降；沒有型號編號、只能用名稱分組的估計一律是「低」，僅供參考。</p>
     <p>商品頁與型號頁的「同型號價格分布」，畫的是同型號在售與已售出商品依店家等級分組的售價，已售出的商品標在 Kura 最後記錄到的售價。中位數與表格只算在售商品，和顧問引用的是同一組數字。</p>
+    <p>首頁「大家都在找」與型號目錄上的「行情」，是這個型號所有在售商品的中位數，不分店家與等級，和單件商品的行情估價不同。</p>
   </section>
 
   <section class="k-dsec" id="badges" aria-labelledby="badges-h"><h2 id="badges-h">標籤怎麼看</h2>
@@ -73,6 +75,7 @@ export function renderMethodology(el, ov) {
     <p>「價格最美」收錄比行情低 ${deal}% 以上、估價信心不是「低」、也不是異常低價的在售商品，依低於行情的幅度排序；信心「中」的估計排序時會打折。${
       band < deal ? `所以標示「低於行情」但低不到 ${deal}% 的商品，不會出現在價格最美。` : ""
     }</p>
+    <p>「近期降價」收錄 Kura 記錄到最近一次調價是降價、而且發生在 ${m.drop_days} 天內的在售商品，最近降的排在前面。Kura 開始記錄之前的降價不在裡面。</p>
   </section>
 
   <section class="k-dsec" id="history" aria-labelledby="history-h"><h2 id="history-h">需要時間累積的數字</h2>
@@ -81,6 +84,7 @@ export function renderMethodology(el, ov) {
     }</p>
     <p>商品從店家的頁面下架時，Kura 把它標為「已找到新主人」；店家通常不公開成交，這是 Kura 的推定。找到新主人的天數只計算 Kura 看著它上架的商品：開始記錄時已經在架上的商品，不知道真正的上架日，不列入。型號頁的「平均找到新主人」顯示的是這些天數的中位數，不會被少數放了很久的商品拉高。</p>
     <p>商品頁的「售價變化」從 Kura 第一次看到這件商品時的售價畫起；之後查看店家時發現調價，才記下新的售價，價格沒變的查看不另外記錄。線畫到今天；已找到新主人的商品，畫到 Kura 把它標為已找到新主人的那天。</p>
+    <p>型號頁的「近 ${trendDays} 天開價」比的是店家開的價，不是成交價。Kura 只拿同一家店、同一個等級的商品，比較 ${trendDays} 天前在架的與現在在售的中位數，再合成一個百分比，所以多進幾件等級較好、比較貴的包，不會被當成漲價。兩邊各要有 ${m.trend_min_listings} 件以上可以比較，店家的記錄也要滿 ${trendDays} 天，否則顯示「資料不足」；只有名稱、沒有型號編號的也不比較。變化不到 ${pct(m.trend_min_pct)}%，或拿掉其中任何一件就不成立時，寫「沒有明顯變化」。首頁只在有明顯漲跌時才顯示。</p>
   </section>
 
   <section class="k-dsec k-dsec--last" id="demo" aria-labelledby="demo-h"><h2 id="demo-h">哪些是示範</h2>
@@ -89,7 +93,7 @@ export function renderMethodology(el, ov) {
       <li><strong>登入與示範會員</strong>：沒有帳號系統。按「登入」會直接以示範會員進入，狀態只保存在目前的瀏覽器分頁，新開的分頁會回到訪客。</li>
       <li><strong>追蹤清單</strong>：示範會員追蹤的型號與商品，是 Kura 從店家的商品裡挑出來的，可能包含已找到新主人的商品；你按的「追蹤」也只保存在這個分頁。</li>
       <li><strong>通知</strong>：誰在追蹤是示範的，但每則通知說的事和數字，都和連到的商品頁一致：新上架是這個型號在店家最新的一件，降價與已找到新主人只在 Kura 真的記錄到時出現。通知不會寄出。</li>
-      <li><strong>大家都在找</strong>：「這週 N 人在找」需要真實使用者的瀏覽與追蹤資料，Kura 還沒有，所以這個人數是示範的：由 Kura 記錄到這個型號的件數，乘上每週更換的隨機係數產生。首頁的排名依這個人數；同一個型號在首頁和型號頁的人數相同。卡片上的行情、在售件數與找到新主人的天數是真實資料。</li>
+      <li><strong>大家都在找</strong>：「這週 N 人在找」需要真實使用者的瀏覽與追蹤資料，Kura 還沒有，所以這個人數是示範的：由 Kura 記錄到這個型號的件數，乘上每週更換的隨機係數產生。首頁的排名依這個人數；同一個型號在首頁和型號頁的人數相同。卡片上的行情、在售件數、近 ${trendDays} 天開價與找到新主人的天數是真實資料。</li>
     </ul>
     <p>除此之外，頁面上的數字都來自店家資料，或由它算出。顧問回答裡的價格、行情與件數，和頁面用的是同一套計算；顧問標示「示範模式」時，回答是依規則搜尋的結果，沒有經過 AI 分析。</p>
   </section>

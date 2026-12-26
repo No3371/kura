@@ -232,6 +232,28 @@ holds for ALLU brands with more ALLU公式 bags than its 10-page cap.
   title, so the product-page budget goes to those first (the spec table supplies the code),
   round-robin across brands.
 
+### Asking-price trend
+The model page's 近 30 天開價 answers one question: for bags of the same condition at the
+same shop, is the asking price different from 30 days ago? `internal/radar/trend.go` is the
+only place it is computed.
+
+- **Measure.** Per shop and shop grade, the median of what was on sale 30 days ago (at that
+  day's price) against the median of what is on sale now. The changes are combined with more
+  weight where both ends have more listings.
+- **Gates.** The shop's brand must have had its first complete sweep by the start of the
+  window and have been seen in the last 3 days. A grade counts with at least 3 listings at
+  each end and prices not too spread; the grades that count need 10 listings at each end.
+  Otherwise the page says 資料不足 and why. Models known only by name are not compared.
+- **Called flat** when the change is under 5%, or when leaving out any single listing breaks
+  it. The page then says 沒有明顯變化, which is not "prices did not move": the test is tuned
+  against false trends, so real changes in small groups often go unreported.
+- **Rejected:** the median of everything on sale then and now (a few more bags in a better
+  grade move it with no price changing), and the same listings then and now (sold bags drop
+  out and sellers mostly cut, so it reads as falling).
+- **Limits.** These are asking prices, not sale prices. Brands whose sweeps never complete
+  (large GALLERY RARE and ALLU ones) stay out. A listing that left and came back counts as
+  on sale throughout. The method was checked on synthetic data, not on Kura's crawl history.
+
 ### The advisor agent
 - **Manual streaming tool loop** on the Anthropic Go SDK (`Beta.Messages.NewStreaming`).
   Text deltas, tool calls and tool results stream to the browser over SSE, so users can
@@ -385,9 +407,10 @@ default delay. ALLU adds at most 10 pages per brand.
 | Endpoint | |
 |---|---|
 | `GET /api/overview` | Counts, FX rate, advisor mode, recent crawl runs, last read time |
-| `GET /api/listings?brand=&category=&min_rank=&max_twd=&q=&deals=1&sort=deal` | Search |
+| `GET /api/listings?brand=&category=&min_rank=&max_twd=&q=&deals=1&sort=deal` | Search; `drops=1` keeps price cuts of the last 30 days, `group=` (with `brand`) one model |
 | `GET /api/listings/{id}` | One listing with price history and model stats |
 | `GET /api/models?brand=` · `GET /api/models/{brand}/{key}` | Per-model statistics |
+| `GET /api/directory?brand=&sort=&limit=&offset=` | Models with listings in sale, paged; `sort` = `listed`, `price_asc` or `price_desc` |
 | `GET /api/drops` | Recent price cuts |
 | `GET /api/member` | Demo member 林小姐: a watchlist picked from live models and listings, the price cuts and sales the crawl observed on it, and each tracked model's newest listing (see *Newest listings*) |
 | `GET /api/pipeline` | Crawl cadence, per-shop freshness, and the latest full crawls and refreshes with a status each |
@@ -413,7 +436,7 @@ go test ./...
   on list pages, refreshes (no misses counted, no baseline, no product pages) and the
   scheduler, in fake time.
 - **Radar** covers same-rank and rank-adjusted valuation, dispersion downgrade, drops,
-  stats and filters.
+  stats, the asking-price trend and filters.
 - **Agent** runs the full tool loop against a fake streaming API.
 - **Chat gate** runs against a fake Jev server (no real API calls): the policy table at
   every threshold edge, shadow vs enforce, fail-open on errors and timeouts, rollback of a

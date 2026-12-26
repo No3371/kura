@@ -1,12 +1,16 @@
 # Kura Market Surfaces — 型號目錄, 近期降價, Browse Filters, 30-Day Asking Trend, Mobile Search
 
-> **Status:** Ready
+> **Status:** Complete
 > **Created:** 2026-12-26
 > **Author:** Claude (planner)
 > **Parent:** 2610130420-kura-roadmap-nav.md
 > **Source:** Orchestrated slice "market" of the human request "Complete the whole site"
 > **Related Projex:** 2610130449-kura-mock-def.md (Boundaries binding; § Canvas gaps) | parallel slices: member, content, advisor (own plans)
 > **Worktree:** Yes
+> **Completed:** 2026-12-26
+> **Walkthrough:** 2612262131-kura-market-surfaces-walkthrough.md
+> **Log:** 2612262131-kura-market-surfaces-log.md
+> **Audit:** 2612262231-kura-market-surfaces-audit.md
 
 ---
 
@@ -29,13 +33,13 @@ Adds the missing market surfaces, all from crawl data: `/models` directory | Hom
 - Mobile `.k-search-icon` opens `/browse` with nothing focused: visitor must find and tap a second field.
 
 ### Success Criteria
-- [ ] `/models`: brand filter, 3 sorts, paging in URL; each tile = photo or bag icon, median, in-sale count, days-to-sell only when `SoldStatsReady`; Home 大家都在找 links to it.
-- [ ] Home 近期降價 appears iff ≥1 recent drop; its link opens `/browse?drops=1` listing the same first items; total on link = Browse count.
-- [ ] Model page 看全部 N 件 opens Browse whose count = N.
-- [ ] Trend: one computation (`radar.ModelStats.Trend`); model page always shows value or 資料不足 + reason; Home tile shows it only for up/down.
-- [ ] Trend not moved by grade/shop mix shift, by a few expensive arrivals, or by any single listing (unit tests).
-- [ ] 375 px: one tap on header search icon → text field focused, typing works; no navigation needed first.
-- [ ] `go vet ./... && go test ./...` green; light/dark × 1280/375 no horizontal page scroll, no console error.
+- [x] `/models`: brand filter, 3 sorts, paging in URL; each tile = photo or bag icon, median, in-sale count, days-to-sell only when `SoldStatsReady`; Home 大家都在找 links to it.
+- [x] Home 近期降價 appears iff ≥1 recent drop; its link opens `/browse?drops=1` listing the same first items; total on link = Browse count.
+- [x] Model page 看全部 N 件 opens Browse whose count = N.
+- [x] Trend: one computation (`radar.ModelStats.Trend`); model page always shows value or 資料不足 + reason; Home tile shows it only for up/down.
+- [x] Trend not moved by grade/shop mix shift, by a few expensive arrivals, or by any single listing (unit tests).
+- [x] 375 px: one tap on header search icon → text field focused, typing works; no navigation needed first.
+- [x] `go vet ./... && go test ./...` green; light/dark × 1280/375 no horizontal page scroll, no console error.
 
 ### Out of Scope
 - `internal/advisor/*` (advisor slice). `ModelStats.Trend` is available there; exposing it is that slice's call.

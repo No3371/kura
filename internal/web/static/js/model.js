@@ -1,4 +1,4 @@
-import { api, esc, num, twd, md } from "./util.js";
+import { api, esc, num, pct, twd, md } from "./util.js";
 import { cardHTML, isTracked } from "./card.js";
 import { distHTML } from "./dist.js";
 
@@ -6,9 +6,8 @@ import { distHTML } from "./dist.js";
 // the server (model stats, overview) already in TWD; the page converts and
 // recomputes nothing. 「這週 N 人在找」 is seeded demand from the same server
 // function as Home's 大家都在找 (wanted.go), so a model reads one number on
-// both. The crumb names this model rather than the 大家都在找 shelf: most
-// visits arrive from a listing page, and the shelf would state a path nobody
-// took.
+// both. The crumb's parent is 型號目錄, the list every model is in, rather than
+// the 大家都在找 shelf, which holds five.
 
 const CAP = 5; // one desktop row of cards, as the canvas draws 在售的 {model}
 
@@ -46,7 +45,7 @@ export async function renderModel(main, ov, rawBrand, rawKey) {
   const dist = distHTML({ stats: s, items, schemes });
 
   main.innerHTML = `<div class="k-model">
-  <nav aria-label="位置" class="k-crumb"><a href="/" class="k-link">首頁</a><span aria-hidden="true">/</span><span class="k-crumb__model" aria-current="page">${esc(s.brand)} ${esc(name)}</span></nav>
+  <nav aria-label="位置" class="k-crumb"><a href="/" class="k-link">首頁</a><span aria-hidden="true">/</span><a href="/models" class="k-link">型號目錄</a><span aria-hidden="true">/</span><span class="k-crumb__model" aria-current="page">${esc(s.brand)} ${esc(name)}</span></nav>
   <div class="k-model__top">
     <div class="k-model__mat">${photo ? `<img src="${esc(photo.image_url)}" alt="${esc(name)} 型號照片">` : MODEL_ICON}</div>
     <div class="k-model__info">
@@ -77,6 +76,23 @@ export async function renderModel(main, ov, rawBrand, rawKey) {
 // a model's 0 sold is unknown, not zero, and would read as "never sells".
 const soldKnown = (ov) => ov.overview.sold_stats_ready === true;
 
+// The 30-day asking-price tile: always present, with the reason when there is
+// nothing to state. 沒有明顯變化, not "unchanged": the radar holds back changes
+// it cannot tell from chance.
+function trendTile(t, days) {
+  const over = `同店同等級，比較 ${num(t?.listings ?? 0)} 件`;
+  const size = () => `${pct(Math.abs(t.pct))}%`;
+  switch (t?.state) {
+    case "up": return [`漲 ${size()}`, over];
+    case "down": return [`跌 ${size()}`, over];
+    case "flat": return ["沒有明顯變化", over];
+    case "short_history": return [null, `需要滿 ${days} 天的完整記錄`];
+    case "few_listings": return [null, "可比較的商品不夠多"];
+    case "no_code": return [null, "沒有型號編號，無法確定是同一款"];
+    default: return [null, ""];
+  }
+}
+
 function tilesHTML(s, ov) {
   const tile = (k, v, note, na = false) =>
     `<div><dt>${esc(k)}</dt><dd class="k-mstat__v${na ? " is-na" : ""}">${esc(v)}</dd><dd class="k-mstat__note">${esc(note)}</dd></div>`;
@@ -100,31 +116,22 @@ function tilesHTML(s, ov) {
   html += known && d != null
     ? tile("平均找到新主人", d < 1 ? "不到 1 天" : `${Math.round(d)} 天`, rec)
     : tile("平均找到新主人", NA, rec, true);
-  return html;
+  const days = ov.method.trend_days;
+  const [trend, why] = trendTile(s.trend, days);
+  return html + tile(`近 ${days} 天開價`, trend ?? NA, why, trend == null);
 }
 
+// 看全部 opens Browse on this model's group, in this shelf's order (price
+// ascending, as the server lists a model's items), so its count is the one the
+// link states.
 function saleHTML(s, name, active) {
+  const all = `/browse?${new URLSearchParams({ brand: s.brand, group: s.group_key, sort: "price_asc" })}`;
   const more = active.length > CAP
-    ? `<button type="button" class="k-sec__more k-link k-more" data-model-more>看全部 ${num(s.active)} 件 →</button>`
+    ? `<a class="k-sec__more k-link" href="${esc(all)}">看全部 ${num(s.active)} 件 →</a>`
     : "";
-  const cards = active.map((it, i) => `<div role="listitem"${i >= CAP ? " hidden" : ""}>${cardHTML(it)}</div>`).join("");
+  const cards = active.slice(0, CAP).map((it) => `<div role="listitem">${cardHTML(it)}</div>`).join("");
   return `<section class="k-msale" aria-labelledby="ml-h">
     <div class="k-msale__head"><h2 id="ml-h">在售的 <span>${esc(name)}</span></h2>${more}</div>
     <div role="list" class="k-row">${cards}</div>
   </section>`;
 }
-
-// 看全部 reveals the cards already rendered rather than linking to Browse:
-// Browse filters by brand, type, condition, budget and keyword, not by model
-// group, so no Browse URL lists exactly this group and the link's count
-// would not match the page it opens. One document-level listener, installed
-// at module load, as in card.js: a listener per render would stack on
-// re-render.
-document.addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-model-more]");
-  if (!btn) return;
-  const rest = btn.closest(".k-msale").querySelectorAll("[role=list] > [hidden]");
-  for (const li of rest) li.hidden = false;
-  btn.remove();
-  rest[0]?.querySelector(".k-card__model")?.focus();
-});

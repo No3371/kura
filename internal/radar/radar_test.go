@@ -413,3 +413,48 @@ func TestSoldStatsReady(t *testing.T) {
 		t.Error("empty index: SoldStatsReady = true")
 	}
 }
+
+func TestGroupAndDropFilters(t *testing.T) {
+	at := func(r store.Row, days ...int) store.Row {
+		for i, d := range days {
+			r.PriceHistory[i].At = day(d)
+		}
+		return r
+	}
+	sold := at(row("sold", "M40156", listing.RankA, 80000, 0, 100000), 0, 38)
+	sold.Status, sold.GoneAt = "gone", day(39)
+	sameKey := row("hermes", "M40156", listing.RankA, 100000, 0)
+	sameKey.Brand = "HERMES"
+	rows := []store.Row{
+		at(row("old", "M40156", listing.RankA, 90000, 0, 100000), 0, 9), // cut 31 days before now
+		at(row("d1", "M40156", listing.RankA, 90000, 0, 100000), 0, 30),
+		at(row("d3", "M51130", listing.RankA, 90000, 0, 100000), 0, 35),
+		at(row("d2", "M51130", listing.RankA, 90000, 0, 100000), 0, 35), // same moment: id order
+		at(row("rise", "M40156", listing.RankA, 110000, 0, 100000), 0, 35),
+		row("plain", "M40156", listing.RankA, 100000, 5),
+		sold, sameKey,
+	}
+	e := trendEngine(nil, rows)
+	ids := func(f Filter) (out []string, total int) {
+		items, total := e.Search(f)
+		for _, it := range items {
+			out = append(out, it.ID)
+		}
+		return out, total
+	}
+	want := []string{"t:d2", "t:d3", "t:d1"}
+	if got, total := ids(Filter{OnlyDrops: true, Sort: "drop"}); !slices.Equal(got, want) || total != 3 {
+		t.Errorf("drops = %v (%d), want %v", got, total, want)
+	}
+	if got, total := ids(Filter{OnlyDrops: true, Sort: "drop", Offset: 1, Limit: 1}); !slices.Equal(got, want[1:2]) || total != 3 {
+		t.Errorf("drops page 2 = %v (%d)", got, total)
+	}
+	// Unfiltered, listings without a cut follow in 最新上架 order.
+	if got, _ := ids(Filter{Sort: "drop"}); !slices.Equal(got, []string{"t:d2", "t:d3", "t:d1", "t:old", "t:plain", "t:hermes", "t:rise"}) {
+		t.Errorf("sort=drop = %v", got)
+	}
+	m, _, _ := e.Model("LOUIS VUITTON", "M40156")
+	if got, total := ids(Filter{Brand: "LOUIS VUITTON", GroupKey: "M40156"}); total != m.Active || total != 4 {
+		t.Errorf("group = %v (%d), model page says %d", got, total, m.Active)
+	}
+}
